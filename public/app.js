@@ -12,7 +12,7 @@
 
   const state = {
     projects: [], teams: {}, project: null, channels: [], commands: [], channel: null,
-    messages: [], unread: {}, status: {}, openGroups: new Set(),
+    messages: [], unread: {}, status: {}, busy: {}, openGroups: new Set(),
     pending: [],   // files attached to the next message
   };
 
@@ -53,7 +53,7 @@
 
   function initials(ch) {
     if (!ch) return "?";
-    if (ch.id === "scrum-master") return "SM";
+    if (ch.id.startsWith("scrum-master")) return "SM";
     const n = ch.name || ch.id;
     return n.length <= 3 ? n.toUpperCase() : n.split(/\s+/).map((w) => w[0]).join("").slice(0, 3).toUpperCase();
   }
@@ -71,7 +71,10 @@
     for (const p of state.projects) {
       const data = await api(`/projects/${encodeURIComponent(p.id)}/channels`).catch(() => ({ channels: [], commands: [], missing: true }));
       state.teams[p.id] = data;
-      for (const c of data.channels) state.status[key(p.id, c.id)] = { running: c.running, queued: c.queued, startedAt: c.startedAt };
+      for (const c of data.channels) {
+        state.status[key(p.id, c.id)] = { running: c.running, queued: c.queued, startedAt: c.startedAt };
+        state.busy[key(p.id, c.id)] = c.busy || 0;
+      }
     }
     if (!state.projects.length) return renderEmptyProject();
     const [savedP, savedC] = (store.get("ac.sel") || "").split("::");
@@ -120,16 +123,26 @@
   function renderChannels() {
     el.channels.innerHTML = state.projects.map((p) => {
       const chans = state.teams[p.id]?.channels || [];
-      const item = (c) => {
+      const teamRunning = state.status[key(p.id, "scrum-master")]?.running;
+      // What a member is doing right now: its own chat, work handed over by the Scrum Master,
+      // or (for the Scrum Master) running the team channel.
+      const activity = (c) => {
         const st = state.status[key(p.id, c.id)] || {};
+        if (st.running) return st.queued ? `Working · ${st.queued} queued` : "Working…";
+        if (state.busy[key(p.id, c.id)]) return "On a task from the Scrum Master";
+        if (c.id === "scrum-master-direct" && teamRunning) return `Working in #${p.name.toLowerCase()}`;
+        return null;
+      };
+      const item = (c) => {
         const unread = state.unread[key(p.id, c.id)] || 0;
         const active = state.project?.id === p.id && c.id === state.channel;
         const lead = c.kind === "lead";
-        const sub = st.running ? (st.queued ? `Working · ${st.queued} queued` : "Working…") : (lead ? "Scrum Master · team chat" : "Direct");
-        return `<button class="channel ${active ? "active" : ""}" data-p="${esc(p.id)}" data-ch="${esc(c.id)}">
+        const doing = activity(c);
+        const sub = doing || (lead ? "Team channel" : "Direct");
+        return `<button class="channel ${active ? "active" : ""} ${doing ? "busy" : ""}" data-p="${esc(p.id)}" data-ch="${esc(c.id)}">
           <span class="${lead ? "avatar hash" : avatarClass(c.id, chans)}">${lead ? "#" : esc(initials(c))}</span>
-          <span class="channel-text"><span class="channel-name">${esc(lead ? p.name.toLowerCase() : c.name)}</span><span class="channel-sub">${esc(sub)}</span></span>
-          ${st.running ? `<span class="spinner" aria-label="working"></span>` : unread ? `<span class="badge">${unread}</span>` : ""}
+          <span class="channel-text"><span class="channel-name">${esc(lead ? p.name.toLowerCase() : c.name)}${doing ? `<span class="spinner" aria-label="working" title="${esc(doing)}"></span>` : ""}</span><span class="channel-sub">${esc(sub)}</span></span>
+          ${unread ? `<span class="badge">${unread}</span>` : ""}
         </button>`;
       };
       const lead = chans.filter((c) => c.kind === "lead");
@@ -270,6 +283,12 @@
       renderChannels();
       if (state.project?.id === s.projectId && state.channel === s.channel) { renderWorking(); renderMessages(); }
       voiceOnStatus(s);
+    });
+
+    es.addEventListener("busy", (e) => {
+      const b = JSON.parse(e.data);
+      state.busy[key(b.projectId, b.agent)] = b.count;
+      renderChannels();
     });
 
     es.addEventListener("attachment", (e) => {

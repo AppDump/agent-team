@@ -28,6 +28,7 @@ function broadcast(event, data) {
 }
 runner.on("message", (d) => broadcast("message", d));
 runner.on("status", (d) => broadcast("status", d));
+runner.on("busy", (d) => broadcast("busy", d));
 setInterval(() => { for (const res of clients) res.write(": ping\n\n"); }, 25000).unref();
 
 // ---------- one-time approvals (in memory; they expire after 30 minutes) ----------
@@ -162,7 +163,7 @@ async function api(req, res, url) {
 
     if (parts[2] === "channels" && parts.length === 3 && req.method === "GET") {
       if (!fs.existsSync(project.path)) return send(res, 200, { channels: [], commands: [], missing: true });
-      const channels = listChannels(project).map((c) => ({ ...c, ...runner.status(project.id, c.id) }));
+      const channels = listChannels(project).map((c) => ({ ...c, ...runner.status(project.id, c.id), busy: runner.busyCount(project.id, c.id) }));
       return send(res, 200, { channels, commands: listCommands(project) });
     }
 

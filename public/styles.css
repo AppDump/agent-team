@@ -81,7 +81,9 @@ code { font-family: var(--mono); font-size: .88em; background: var(--code-bg); p
 .channel.active { background: var(--sidebar-active); }
 .channel .avatar { width: 30px; height: 30px; font-size: 11px; }
 .channel-text { flex: 1; min-width: 0; }
-.channel-name { display: block; font-weight: 560; }
+.channel-name { display: flex; align-items: center; gap: 7px; font-weight: 560; }
+.channel-name .spinner { width: 12px; height: 12px; flex: none; }
+.channel.busy .channel-sub { color: #7fd6b9; }
 .channel-sub { display: block; font-size: 12px; color: var(--sidebar-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .badge { background: #e0663a; color: #fff; font-size: 11px; font-weight: 700; border-radius: 10px; padding: 1px 7px; }
 .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #ffffff30; border-top-color: #7fd6b9; animation: spin .9s linear infinite; }
