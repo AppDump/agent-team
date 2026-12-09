@@ -2,17 +2,16 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const el = {
-    project: $("project"), projectMeta: $("project-meta"), channels: $("channels"),
+    channels: $("channels"),
     messages: $("messages"), input: $("input"), composer: $("composer"), send: $("send"),
     chName: $("ch-name"), chDesc: $("ch-desc"), chAvatar: $("ch-avatar"),
     stop: $("stop"), reset: $("reset"), working: $("working"), workingText: $("working-text"),
     chips: $("chips"), connDot: $("conn-dot"), connText: $("conn-text"),
     sidebar: $("sidebar"), menu: $("menu"),
-    dialog: $("project-dialog"), projectForm: $("project-form"), projectError: $("project-error"),
   };
 
   const state = {
-    projects: [], project: null, channels: [], commands: [], channel: null,
+    projects: [], teams: {}, project: null, channels: [], commands: [], channel: null,
     messages: [], unread: {}, status: {}, openGroups: new Set(),
   };
 
@@ -57,56 +56,59 @@
     const n = ch.name || ch.id;
     return n.length <= 3 ? n.toUpperCase() : n.split(/\s+/).map((w) => w[0]).join("").slice(0, 3).toUpperCase();
   }
-  function avatarClass(chId) {
-    const i = state.channels.findIndex((c) => c.id === chId);
+  function avatarClass(chId, channels = state.channels) {
+    const i = channels.findIndex((c) => c.id === chId);
     return `avatar c${(i < 0 ? 0 : i) % 6}`;
   }
   function chById(id) { return state.channels.find((c) => c.id === id); }
   function timeOf(ts) { return new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
 
   // ---------- loading ----------
+  // Each configured project is a team: a team channel (the Scrum Master) plus its members.
   async function loadProjects() {
     state.projects = await api("/projects");
-    el.project.innerHTML = state.projects.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")
-      || `<option value="">No projects yet</option>`;
-    const saved = store.get("ac.project");
-    const pick = state.projects.find((p) => p.id === saved) || state.projects[0];
-    if (pick) { el.project.value = pick.id; await selectProject(pick.id); }
-    else renderEmptyProject();
+    for (const p of state.projects) {
+      const data = await api(`/projects/${encodeURIComponent(p.id)}/channels`).catch(() => ({ channels: [], commands: [], missing: true }));
+      state.teams[p.id] = data;
+      for (const c of data.channels) state.status[key(p.id, c.id)] = { running: c.running, queued: c.queued, startedAt: c.startedAt };
+    }
+    if (!state.projects.length) return renderEmptyProject();
+    const [savedP, savedC] = (store.get("ac.sel") || "").split("::");
+    const p = state.projects.find((x) => x.id === savedP) || state.projects[0];
+    const ch = state.teams[p.id]?.channels.find((c) => c.id === savedC) ? savedC : "scrum-master";
+    await selectChannel(p.id, ch);
   }
 
-  async function selectProject(id) {
-    state.project = state.projects.find((p) => p.id === id) || null;
-    if (!state.project) return;
-    store.set("ac.project", id);
-    const data = await api(`/projects/${encodeURIComponent(id)}/channels`);
-    state.channels = data.channels;
-    state.commands = data.commands || [];
-    for (const c of state.channels) state.status[key(id, c.id)] = { running: c.running, queued: c.queued, startedAt: c.startedAt };
-    el.projectMeta.innerHTML = data.missing
-      ? `<span class="warn">Folder not found: ${esc(state.project.path)}</span>`
-      : `${esc(state.project.path)}<br>Permissions: ${esc(state.project.permissionMode)}`;
-    const savedCh = store.get(`ac.channel.${id}`);
-    await selectChannel((chById(savedCh) || state.channels[0])?.id);
+  function channelTitle(project, ch) {
+    return ch.kind === "lead" ? `# ${project.name.toLowerCase()}` : ch.name;
   }
 
-  async function selectChannel(chId) {
-    state.channel = chId || null;
+  async function selectChannel(projectId, chId) {
+    const project = state.projects.find((p) => p.id === projectId);
+    const team = state.teams[projectId];
+    if (!project || !team) return;
+    state.project = project;
+    state.channels = team.channels;
+    state.commands = team.commands || [];
+    if (voice.mode && (state.channel !== chId || state.project?.id !== projectId)) endVoice();
+    state.channel = chId;
     el.sidebar.classList.remove("open");
-    if (!chId) { renderChannels(); el.messages.innerHTML = ""; return; }
-    store.set(`ac.channel.${state.project.id}`, chId);
-    state.unread[key(state.project.id, chId)] = 0;
+    store.set("ac.sel", `${projectId}::${chId}`);
+    state.unread[key(projectId, chId)] = 0;
     const ch = chById(chId);
-    el.chName.textContent = ch.name;
-    el.chDesc.textContent = ch.description || "";
-    el.chAvatar.className = avatarClass(chId);
-    el.chAvatar.textContent = initials(ch);
-    el.input.placeholder = ch.id === "scrum-master" ? "Drop a task or talk to the team…" : `Message ${ch.name} directly…`;
+    if (!ch) { renderChannels(); return; }
+    el.chName.textContent = channelTitle(project, ch);
+    el.chDesc.textContent = ch.kind === "lead"
+      ? (team.missing ? `Folder not found: ${project.path}` : "Team channel. Drop tasks here; the Scrum Master coordinates BA, Developer and QA.")
+      : ch.description || "";
+    el.chAvatar.className = ch.kind === "lead" ? "avatar hash" : avatarClass(chId);
+    el.chAvatar.textContent = ch.kind === "lead" ? "#" : initials(ch);
+    el.input.placeholder = ch.kind === "lead" ? `Message #${project.name.toLowerCase()}…` : `Message ${ch.name} directly…`;
     renderChips();
     renderChannels();
-    const data = await api(`/projects/${encodeURIComponent(state.project.id)}/channels/${encodeURIComponent(chId)}/messages`);
+    const data = await api(`/projects/${encodeURIComponent(projectId)}/channels/${encodeURIComponent(chId)}/messages`);
     state.messages = data.messages;
-    state.status[key(state.project.id, chId)] = { running: data.running, queued: data.queued, startedAt: data.startedAt };
+    state.status[key(projectId, chId)] = { running: data.running, queued: data.queued, startedAt: data.startedAt };
     renderMessages(true);
     renderWorking();
     el.input.focus();
@@ -114,15 +116,24 @@
 
   // ---------- rendering ----------
   function renderChannels() {
-    el.channels.innerHTML = state.channels.map((c) => {
-      const st = state.status[key(state.project.id, c.id)] || {};
-      const unread = state.unread[key(state.project.id, c.id)] || 0;
-      const sub = st.running ? (st.queued ? `Working · ${st.queued} queued` : "Working…") : (c.kind === "lead" ? "Team lead" : "Agent");
-      return `<button class="channel ${c.id === state.channel ? "active" : ""}" data-ch="${esc(c.id)}">
-        <span class="${avatarClass(c.id)}">${esc(initials(c))}</span>
-        <span class="channel-text"><span class="channel-name">${esc(c.name)}</span><span class="channel-sub">${esc(sub)}</span></span>
-        ${st.running ? `<span class="spinner" aria-label="working"></span>` : unread ? `<span class="badge">${unread}</span>` : ""}
-      </button>`;
+    el.channels.innerHTML = state.projects.map((p) => {
+      const chans = state.teams[p.id]?.channels || [];
+      const item = (c) => {
+        const st = state.status[key(p.id, c.id)] || {};
+        const unread = state.unread[key(p.id, c.id)] || 0;
+        const active = state.project?.id === p.id && c.id === state.channel;
+        const lead = c.kind === "lead";
+        const sub = st.running ? (st.queued ? `Working · ${st.queued} queued` : "Working…") : (lead ? "Scrum Master · team chat" : "Direct");
+        return `<button class="channel ${active ? "active" : ""}" data-p="${esc(p.id)}" data-ch="${esc(c.id)}">
+          <span class="${lead ? "avatar hash" : avatarClass(c.id, chans)}">${lead ? "#" : esc(initials(c))}</span>
+          <span class="channel-text"><span class="channel-name">${esc(lead ? p.name.toLowerCase() : c.name)}</span><span class="channel-sub">${esc(sub)}</span></span>
+          ${st.running ? `<span class="spinner" aria-label="working"></span>` : unread ? `<span class="badge">${unread}</span>` : ""}
+        </button>`;
+      };
+      const lead = chans.filter((c) => c.kind === "lead");
+      const members = chans.filter((c) => c.kind !== "lead");
+      return `<div class="team-label">${esc(p.name)} team</div>${lead.map(item).join("")}`
+        + (members.length ? `<div class="team-label members">Members</div>${members.map(item).join("")}` : "");
     }).join("");
   }
 
@@ -145,9 +156,9 @@
     const stick = forceBottom || nearBottom();
     const ch = chById(state.channel);
     if (!state.messages.length) {
-      el.messages.innerHTML = `<div class="empty"><h3>${esc(ch?.name || "")}</h3><p>${
+      el.messages.innerHTML = `<div class="empty"><h3>${esc(ch ? channelTitle(state.project, ch) : "")}</h3><p>${
         state.channel === "scrum-master"
-          ? "Drop a task here, or type <code>/standup</code> to start the daily standup. The Scrum Master hands work to the BA, Developer and QA."
+          ? "This is the team channel. Drop a task here, or type <code>/standup</code> to start the daily standup. The Scrum Master hands work to the BA, Developer and QA."
           : `Talk to ${esc(ch?.name)} directly. It works in this project's folder and remembers this conversation.`
       }</p></div>`;
       return;
@@ -225,9 +236,9 @@
 
   function renderEmptyProject() {
     el.channels.innerHTML = "";
-    el.chName.textContent = "No project yet";
+    el.chName.textContent = "No team yet";
     el.chDesc.textContent = "";
-    el.messages.innerHTML = `<div class="empty"><h3>Add your first project</h3><p>Click <b>+</b> next to Project and point it at a folder with a <code>.claude</code> setup.</p></div>`;
+    el.messages.innerHTML = `<div class="empty"><h3>No team set up</h3><p>Add a project to <code>config.json</code> and restart Agent Chat.</p></div>`;
   }
 
   // ---------- live updates ----------
@@ -245,18 +256,18 @@
       } else if (message.role !== "activity" && message.role !== "meta") {
         const k = key(projectId, channel);
         state.unread[k] = (state.unread[k] || 0) + 1;
-        if (state.project?.id === projectId) renderChannels();
+        renderChannels();
       }
       maybeNotify(projectId, channel, message, here);
+      voiceOnMessage(projectId, channel, message);
     });
 
     es.addEventListener("status", (e) => {
       const s = JSON.parse(e.data);
       state.status[key(s.projectId, s.channel)] = s;
-      if (state.project?.id === s.projectId) {
-        renderChannels();
-        if (state.channel === s.channel) { renderWorking(); renderMessages(); }
-      }
+      renderChannels();
+      if (state.project?.id === s.projectId && state.channel === s.channel) { renderWorking(); renderMessages(); }
+      voiceOnStatus(s);
     });
 
     es.addEventListener("approved", (e) => {
@@ -274,15 +285,17 @@
     const important = m.role === "notice" || m.role === "agent" || (m.role === "system" && /error|exited/i.test(m.text));
     if (!important) return;
     const project = state.projects.find((p) => p.id === projectId);
-    const who = m.role === "notice" ? m.title : `${chById(channel)?.name || channel}`;
+    const ch = state.teams[projectId]?.channels.find((c) => c.id === channel);
+    const who = m.role === "notice" ? m.title : (ch?.kind === "lead" ? `#${(project?.name || "").toLowerCase()}` : ch?.name || channel);
     const text = String(m.text || "").replace(/[`*#>_]/g, "").slice(0, 160);
     const n = new Notification(`${who}${project ? ` · ${project.name}` : ""}`, { body: text, tag: m.id });
-    n.onclick = () => { window.focus(); if (state.project?.id === projectId) selectChannel(channel); n.close(); };
+    n.onclick = () => { window.focus(); selectChannel(projectId, channel); n.close(); };
   }
 
   // ---------- actions ----------
   async function sendMessage(text) {
     text = text.trim();
+    if (voice.dictating) { voice.dictating = false; stopListening(); setVoiceUi("paused"); }
     if (!text || !state.project || !state.channel) return;
     if ("Notification" in window && Notification.permission === "default") Notification.requestPermission().catch(() => {});
     el.input.value = "";
@@ -322,10 +335,9 @@
 
   el.channels.addEventListener("click", (e) => {
     const b = e.target.closest(".channel");
-    if (b) selectChannel(b.dataset.ch);
+    if (b) selectChannel(b.dataset.p, b.dataset.ch);
   });
 
-  el.project.addEventListener("change", () => selectProject(el.project.value));
 
   el.messages.addEventListener("toggle", (e) => {
     const d = e.target;
@@ -359,17 +371,185 @@
 
   el.menu.addEventListener("click", () => el.sidebar.classList.toggle("open"));
 
-  $("add-project").addEventListener("click", () => { el.projectError.textContent = ""; el.projectForm.reset(); el.dialog.showModal(); });
-  el.projectForm.addEventListener("submit", async (e) => {
-    if (e.submitter?.value !== "ok") return;
-    e.preventDefault();
-    const f = new FormData(el.projectForm);
-    try {
-      const p = await api("/projects", { method: "POST", body: { name: f.get("name"), path: f.get("path") } });
-      el.dialog.close();
-      store.set("ac.project", p.id);
-      await loadProjects();
-    } catch (err) { el.projectError.textContent = err.message; }
+  // ---------- voice ----------
+  // Dictation (🎤) and a hands-free voice mode (🎙 Voice): you talk, it sends when you pause,
+  // reads the reply aloud, then listens again. Uses the browser's built-in speech recognition
+  // and speech synthesis (Chrome or Edge).
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const voice = {
+    mode: false,          // hands-free voice mode on?
+    dictating: false,     // 🎤 dictation on?
+    rec: null, listening: false, finalText: "", silence: null,
+    awaitingReply: false, spoke: false, sawRunning: false,
+  };
+  const vEl = {
+    toggle: $("voice-toggle"), bar: $("voice-bar"), state: $("voice-state"), live: $("voice-live"),
+    skip: $("voice-skip"), end: $("voice-end"), mic: $("mic"),
+  };
+  if (SR && "speechSynthesis" in window) { vEl.toggle.hidden = false; vEl.mic.hidden = false; }
+
+  function setVoiceUi(mode, live = "") {
+    vEl.bar.hidden = !voice.mode;
+    vEl.bar.dataset.mode = mode;
+    vEl.state.textContent = { listening: "Listening…", thinking: "Working on it…", speaking: "Speaking…", paused: "Paused" }[mode] || "";
+    vEl.live.textContent = live;
+    vEl.skip.hidden = mode !== "speaking";
+    vEl.toggle.classList.toggle("on", voice.mode);
+    vEl.mic.classList.toggle("on", voice.dictating);
+  }
+
+  function startListening() {
+    if (!SR || voice.listening) return;
+    const rec = new SR();
+    rec.lang = store.get("ac.voiceLang") || navigator.language || "en-US";
+    rec.continuous = true;
+    rec.interimResults = true;
+    voice.rec = rec;
+    voice.finalText = "";
+    rec.onresult = (e) => {
+      let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const r = e.results[i];
+        if (r.isFinal) voice.finalText += r[0].transcript + " ";
+        else interim += r[0].transcript;
+      }
+      const text = (voice.finalText + interim).trim();
+      el.input.value = text;
+      autosize();
+      if (voice.mode) {
+        setVoiceUi("listening", text);
+        // Send after a short pause, like a phone conversation.
+        clearTimeout(voice.silence);
+        if (voice.finalText.trim()) voice.silence = setTimeout(sendVoiceTurn, 1400);
+      }
+    };
+    rec.onerror = (e) => {
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+        alertInline("Microphone access was blocked. Allow the microphone for 127.0.0.1 in the browser's address bar.");
+        endVoice();
+      }
+    };
+    rec.onend = () => {
+      voice.listening = false;
+      // The browser stops listening after a while; keep it going while we're meant to be listening.
+      if ((voice.mode && !voice.awaitingReply && !speechSynthesis.speaking) || voice.dictating) {
+        try { rec.start(); voice.listening = true; } catch {}
+      }
+    };
+    try { rec.start(); voice.listening = true; } catch {}
+  }
+
+  function stopListening() {
+    clearTimeout(voice.silence);
+    if (voice.rec) { voice.rec.onend = null; try { voice.rec.stop(); } catch {} }
+    voice.rec = null;
+    voice.listening = false;
+  }
+
+  function sendVoiceTurn() {
+    const text = el.input.value.trim();
+    if (!text) return;
+    stopListening();
+    voice.awaitingReply = true;
+    voice.spoke = false;
+    voice.sawRunning = false;
+    setVoiceUi("thinking", text);
+    sendMessage(text);
+  }
+
+  function speakable(m) {
+    if (m.role === "notice") return `${m.title}. ${plain(m.text)}`;
+    const t = String(m.text || "");
+    const sm = t.match(/Spoken summary:?\**:?\s*([^\n]+)/i);
+    if (sm) return sm[1];
+    return plain(t);
+  }
+  function plain(t) {
+    let out = String(t || "")
+      .replace(/```[\s\S]*?```/g, " (code block) ")
+      .split("\n").filter((l) => !/^\s*\|/.test(l) && !/^\s*[-=]{3,}\s*$/.test(l)).join("\n")
+      .replace(/<[^>]*>/g, " ")
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/[`*_#>]/g, "")
+      .replace(/\s+/g, " ").trim();
+    if (out.length > 700) out = out.slice(0, 700).replace(/\s+\S*$/, "") + "… The rest is in the chat.";
+    return out;
+  }
+
+  function pickVoice() {
+    const voices = speechSynthesis.getVoices();
+    const lang = (navigator.language || "en-US").slice(0, 2);
+    return voices.find((v) => /natural/i.test(v.name) && v.lang.startsWith(lang))
+      || voices.find((v) => /google/i.test(v.name) && v.lang.startsWith(lang))
+      || voices.find((v) => v.lang.startsWith(lang)) || null;
+  }
+
+  function speak(text) {
+    if (!text) return;
+    stopListening();
+    const u = new SpeechSynthesisUtterance(text);
+    const v = pickVoice();
+    if (v) u.voice = v;
+    u.rate = 1.05;
+    u.onstart = () => setVoiceUi("speaking", text);
+    u.onend = u.onerror = () => { if (!speechSynthesis.pending && !speechSynthesis.speaking) afterSpeaking(); };
+    speechSynthesis.speak(u);
+  }
+
+  function afterSpeaking() {
+    if (!voice.mode) return;
+    const st = state.status[key(state.project?.id, state.channel)] || {};
+    if (st.running) { setVoiceUi("thinking"); return; }   // more replies may come
+    voice.awaitingReply = false;
+    el.input.value = ""; autosize();
+    setVoiceUi("listening");
+    startListening();
+  }
+
+  // Called for every live message and status change.
+  function voiceOnMessage(projectId, channel, m) {
+    if (!voice.mode || state.project?.id !== projectId || state.channel !== channel) return;
+    if (m.role === "agent" || (m.role === "notice" && m.kind === "attention")) {
+      voice.spoke = true;
+      speak(speakable(m));
+    }
+  }
+  function voiceOnStatus(s) {
+    if (!voice.mode || state.project?.id !== s.projectId || state.channel !== s.channel) return;
+    if (s.running) { voice.sawRunning = true; return; }
+    // Finished = it ran, and nothing more is queued.
+    if (voice.sawRunning && !s.queued && voice.awaitingReply && !speechSynthesis.speaking && !speechSynthesis.pending) {
+      if (!voice.spoke) speak("Done.");
+      else afterSpeaking();
+    }
+  }
+
+  function startVoice() {
+    voice.dictating = false;
+    voice.mode = true;
+    speechSynthesis.getVoices();
+    el.input.value = ""; autosize();
+    setVoiceUi("listening");
+    startListening();
+  }
+  function endVoice() {
+    voice.mode = false;
+    voice.awaitingReply = false;
+    voice.dictating = false;
+    speechSynthesis.cancel();
+    stopListening();
+    setVoiceUi("paused");
+  }
+
+  vEl.toggle.addEventListener("click", () => (voice.mode ? endVoice() : startVoice()));
+  vEl.end.addEventListener("click", endVoice);
+  vEl.skip.addEventListener("click", () => { speechSynthesis.cancel(); afterSpeaking(); });
+  vEl.mic.addEventListener("click", () => {
+    if (voice.mode) return;
+    if (voice.dictating) { voice.dictating = false; stopListening(); setVoiceUi("paused"); el.input.focus(); return; }
+    voice.dictating = true;
+    setVoiceUi("paused");
+    startListening();
   });
 
   connect();

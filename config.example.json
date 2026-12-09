@@ -6,7 +6,8 @@
   "projects": [
     {
       "name": "Trinote",
-      "path": "D:\\Development\\trinote2.0",
+      "path": "C:\\Work\\TriumphV2\\trinote2.0",
+      "addDirs": ["C:\\Work\\TriumphV2"],
       "guard": {
         "extraBlocked": ["165-227-122-65\\.sslip\\.io"]
       }
