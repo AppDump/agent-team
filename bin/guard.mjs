@@ -19,6 +19,17 @@ try { input = JSON.parse(raw); } catch { process.exit(0); }
 const tool = input.tool_name || "";
 const toolInput = input.tool_input || {};
 
+// Background work outlives the run: the chat would show the agent as idle while it's still busy,
+// and nothing wakes the agent up to report the result. Send it back without bothering Ninj.
+if (toolInput.run_in_background === true) {
+  process.stderr.write(
+    "Agent Chat: don't run this in the background. Nothing wakes you up after your turn ends, and Ninj " +
+    "would see you as idle. Run it in the foreground (Bash allows a timeout up to 600000 ms), or split it " +
+    "into steps you wait for."
+  );
+  process.exit(2);
+}
+
 let extra = [];
 try { extra = JSON.parse(process.env.AGENT_CHAT_GUARD_EXTRA || "[]"); } catch {}
 

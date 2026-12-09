@@ -163,7 +163,7 @@ async function api(req, res, url) {
 
     if (parts[2] === "channels" && parts.length === 3 && req.method === "GET") {
       if (!fs.existsSync(project.path)) return send(res, 200, { channels: [], commands: [], missing: true });
-      const channels = listChannels(project).map((c) => ({ ...c, ...runner.status(project.id, c.id), busy: runner.busyCount(project.id, c.id) }));
+      const channels = listChannels(project).map((c) => ({ ...c, ...runner.status(project.id, c.id), busy: runner.busyCount(project.id, c.id), busyProgress: runner.busyProgress(project.id, c.id) }));
       return send(res, 200, { channels, commands: listCommands(project) });
     }
 

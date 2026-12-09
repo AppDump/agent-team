@@ -12,7 +12,7 @@
 
   const state = {
     projects: [], teams: {}, project: null, channels: [], commands: [], channel: null,
-    messages: [], unread: {}, status: {}, busy: {}, openGroups: new Set(),
+    messages: [], unread: {}, status: {}, busy: {}, busyProgress: {}, openGroups: new Set(),
     pending: [],   // files attached to the next message
   };
 
@@ -74,6 +74,7 @@
       for (const c of data.channels) {
         state.status[key(p.id, c.id)] = { running: c.running, queued: c.queued, startedAt: c.startedAt };
         state.busy[key(p.id, c.id)] = c.busy || 0;
+        state.busyProgress[key(p.id, c.id)] = c.busyProgress || null;
       }
     }
     if (!state.projects.length) return renderEmptyProject();
@@ -120,6 +121,17 @@
   }
 
   // ---------- rendering ----------
+  // "3/7 · Writing tests…" from an agent's to-do list, or "Step 4 · Ran pytest" without one.
+  function progressInfo(p) {
+    if (!p) return null;
+    if (p.plan?.length) {
+      const done = p.plan.filter((t) => t.status === "completed").length;
+      const cur = p.plan.find((t) => t.status === "in_progress");
+      return { text: `${done}/${p.plan.length} · ${cur ? cur.active : p.current || "Working"}`, pct: Math.round((done / p.plan.length) * 100), plan: p.plan };
+    }
+    return { text: `Step ${p.steps || 0} · ${p.current || "Starting…"}`, pct: null, plan: null };
+  }
+
   function renderChannels() {
     el.channels.innerHTML = state.projects.map((p) => {
       const chans = state.teams[p.id]?.channels || [];
@@ -128,9 +140,9 @@
       // or (for the Scrum Master) running the team channel.
       const activity = (c) => {
         const st = state.status[key(p.id, c.id)] || {};
-        if (st.running) return st.queued ? `Working · ${st.queued} queued` : "Working…";
-        if (state.busy[key(p.id, c.id)]) return "On a task from the Scrum Master";
-        if (c.id === "scrum-master-direct" && teamRunning) return `Working in #${p.name.toLowerCase()}`;
+        if (st.running) return progressInfo(st.progress) || { text: "Working…", pct: null };
+        if (state.busy[key(p.id, c.id)]) return progressInfo(state.busyProgress[key(p.id, c.id)]) || { text: "On a task from the Scrum Master", pct: null };
+        if (c.id === "scrum-master-direct" && teamRunning) return { text: `Working in #${p.name.toLowerCase()}`, pct: null };
         return null;
       };
       const item = (c) => {
@@ -138,10 +150,10 @@
         const active = state.project?.id === p.id && c.id === state.channel;
         const lead = c.kind === "lead";
         const doing = activity(c);
-        const sub = doing || (lead ? "Team channel" : "Direct");
-        return `<button class="channel ${active ? "active" : ""} ${doing ? "busy" : ""}" data-p="${esc(p.id)}" data-ch="${esc(c.id)}">
+        const sub = doing ? doing.text : (lead ? "Team channel" : "Direct");
+        return `<button class="channel ${active ? "active" : ""} ${doing ? "busy" : ""}" data-p="${esc(p.id)}" data-ch="${esc(c.id)}" title="${esc(sub)}">
           <span class="${lead ? "avatar hash" : avatarClass(c.id, chans)}">${lead ? "#" : esc(initials(c))}</span>
-          <span class="channel-text"><span class="channel-name">${esc(lead ? p.name.toLowerCase() : c.name)}${doing ? `<span class="spinner" aria-label="working" title="${esc(doing)}"></span>` : ""}</span><span class="channel-sub">${esc(sub)}</span></span>
+          <span class="channel-text"><span class="channel-name">${esc(lead ? p.name.toLowerCase() : c.name)}${doing ? `<span class="spinner" aria-label="working"></span>` : ""}</span><span class="channel-sub">${esc(sub)}</span>${doing?.pct != null ? `<span class="row-bar"><i style="width:${doing.pct}%"></i></span>` : ""}</span>
           ${unread ? `<span class="badge">${unread}</span>` : ""}
         </button>`;
       };
@@ -240,14 +252,29 @@
     clearInterval(workingTimer);
     if (!st.running) { el.working.hidden = true; return; }
     el.working.hidden = false;
-    const tick = () => {
+    const info = progressInfo(st.progress);
+    const name = chById(state.channel)?.kind === "lead" ? "The team" : chById(state.channel)?.name || "Agent";
+    const draw = () => {
       const secs = st.startedAt ? Math.floor((Date.now() - st.startedAt) / 1000) : 0;
-      const t = secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`;
-      el.workingText.textContent = `${chById(state.channel)?.name || "Agent"} is working · ${t}${st.queued ? ` · ${st.queued} queued` : ""}`;
+      const t = secs >= 60 ? `${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s` : `${secs}s`;
+      el.workingText.innerHTML =
+        `<span class="w-head"><b>${esc(name)} is working</b> · ${t}${st.queued ? ` · ${st.queued} queued` : ""}</span>`
+        + (info ? `<span class="w-now">${esc(info.text)}</span>` : "")
+        + (info?.pct != null ? `<span class="w-bar"><i style="width:${info.pct}%"></i></span>` : "")
+        + (info?.plan ? `<details class="w-plan" ${state.planOpen ? "open" : ""}><summary>Plan</summary><ul>${info.plan.map((it) =>
+            `<li class="${it.status}">${it.status === "completed" ? "✓" : it.status === "in_progress" ? "▸" : "○"} ${esc(it.status === "in_progress" ? it.active : it.text)}</li>`).join("")}</ul></details>` : "");
     };
-    tick();
-    workingTimer = setInterval(tick, 1000);
+    draw();
+    workingTimer = setInterval(() => {
+      // Only refresh the clock; keep the plan's open/closed state.
+      const head = el.workingText.querySelector(".w-head");
+      if (!head) return draw();
+      const secs = st.startedAt ? Math.floor((Date.now() - st.startedAt) / 1000) : 0;
+      const t = secs >= 60 ? `${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s` : `${secs}s`;
+      head.innerHTML = `<b>${esc(name)} is working</b> · ${t}${st.queued ? ` · ${st.queued} queued` : ""}`;
+    }, 1000);
   }
+  el.working.addEventListener("toggle", (e) => { if (e.target.matches?.(".w-plan")) state.planOpen = e.target.open; }, true);
 
   function renderEmptyProject() {
     el.channels.innerHTML = "";
@@ -288,6 +315,7 @@
     es.addEventListener("busy", (e) => {
       const b = JSON.parse(e.data);
       state.busy[key(b.projectId, b.agent)] = b.count;
+      state.busyProgress[key(b.projectId, b.agent)] = b.count ? b.progress : null;
       renderChannels();
     });
 
