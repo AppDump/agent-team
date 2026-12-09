@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isTeamMember, memberTeamLabel, displayMemberName, listChannels, groupCollapseKey, isGroupCollapsed } from "../lib/projects.js";
+import { isTeamMember, memberTeamLabel, displayMemberName, listChannels, groupCollapseKey, isGroupCollapsed, BUILTIN_ROLES } from "../lib/projects.js";
 
 const project = { id: "trinote", name: "Trinote", path: "D:/nope" };
 
@@ -57,6 +57,65 @@ test("the real team's channels classify correctly (sanity over listChannels)", (
   // BA/Developer/QA come from team/agents/*.md
   assert.ok(members.some((c) => c.id === "ba"), "BA is a member");
   for (const m of members) assert.equal(displayMemberName(project, m).endsWith("(Trinote)"), true);
+});
+
+// ---------- AC-003: hiddenRoles / optional default roles ----------
+
+test("BUILTIN_ROLES lists all five built-in channel IDs", () => {
+  assert.deepEqual(BUILTIN_ROLES, ["scrum-master", "scrum-master-direct", "ba", "developer", "qa"]);
+});
+
+test("listChannels: no hiddenRoles → all built-in channels present (default unchanged)", () => {
+  const channels = listChannels(project);
+  assert.ok(channels.some((c) => c.id === "scrum-master"), "scrum-master present");
+  assert.ok(channels.some((c) => c.id === "scrum-master-direct"), "scrum-master-direct present");
+  assert.ok(channels.some((c) => c.id === "ba"), "ba present");
+  assert.ok(channels.some((c) => c.id === "developer"), "developer present");
+  assert.ok(channels.some((c) => c.id === "qa"), "qa present");
+});
+
+test("listChannels: hiddenRoles = [] is same as no hiddenRoles", () => {
+  const p = { ...project, hiddenRoles: [] };
+  const channels = listChannels(p);
+  assert.ok(channels.some((c) => c.id === "ba"));
+  assert.ok(channels.some((c) => c.id === "scrum-master"));
+});
+
+test("listChannels: hiding ba/developer/qa removes them, keeps scrum-master channels", () => {
+  const p = { ...project, hiddenRoles: ["ba", "developer", "qa"] };
+  const channels = listChannels(p);
+  assert.ok(!channels.some((c) => c.id === "ba"), "ba hidden");
+  assert.ok(!channels.some((c) => c.id === "developer"), "developer hidden");
+  assert.ok(!channels.some((c) => c.id === "qa"), "qa hidden");
+  assert.ok(channels.some((c) => c.id === "scrum-master"), "scrum-master still present");
+  assert.ok(channels.some((c) => c.id === "scrum-master-direct"), "scrum-master-direct still present");
+});
+
+test("listChannels: hiding scrum-master removes lead channel but keeps scrum-master-direct", () => {
+  const p = { ...project, hiddenRoles: ["scrum-master"] };
+  const channels = listChannels(p);
+  assert.ok(!channels.some((c) => c.id === "scrum-master" && c.kind === "lead"), "lead channel hidden");
+  assert.ok(channels.some((c) => c.id === "scrum-master-direct"), "direct still present");
+});
+
+test("listChannels: hiding all BUILTIN_ROLES leaves no built-in channels", () => {
+  const p = { ...project, hiddenRoles: [...BUILTIN_ROLES] };
+  const channels = listChannels(p);
+  for (const role of BUILTIN_ROLES) {
+    assert.ok(!channels.some((c) => c.id === role), `${role} should be hidden`);
+  }
+  // Crew/project agents still appear if present — only built-ins are filtered.
+  // (Here the project path is bogus so no extra agents load; just verify the array is empty or non-builtin.)
+  assert.ok(channels.every((c) => !BUILTIN_ROLES.includes(c.id)), "only non-builtin channels remain");
+});
+
+test("listChannels: hiddenRoles does not affect other projects (default unchanged)", () => {
+  const pHidden = { ...project, hiddenRoles: ["ba", "developer", "qa"] };
+  const pDefault = { ...project };   // no hiddenRoles
+  const hiddenChs = listChannels(pHidden).map((c) => c.id);
+  const defaultChs = listChannels(pDefault).map((c) => c.id);
+  assert.ok(!hiddenChs.includes("ba"), "pHidden: ba gone");
+  assert.ok(defaultChs.includes("ba"), "pDefault: ba still there");
 });
 
 test("groupCollapseKey is namespaced by project id", () => {

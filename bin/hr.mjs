@@ -56,11 +56,26 @@ switch (cmd) {
   }
   case "create-team": {
     if (!opt.name || !opt.path) fail("create-team needs --name and --path");
+    const noDefaultRoles = opt["no-default-roles"] === "true";
     const d = await call("POST", "teams", {
       name: opt.name, path: opt.path, addDirs: multi["add-dir"], blocked: multi.block,
       notes: opt["notes-file"] ? read(opt["notes-file"]) : undefined,
+      noDefaultRoles,
     });
-    console.log(`Created team ${d.name} (id ${d.id}) for ${d.path}; ${d.guard}. It now shows in the sidebar with Scrum Master, BA, Developer and QA.`);
+    const rolesNote = noDefaultRoles ? "without default roles (crew channels only)" : "with Scrum Master, BA, Developer and QA";
+    console.log(`Created team ${d.name} (id ${d.id}) for ${d.path}; ${d.guard}. It now shows in the sidebar ${rolesNote}.`);
+    break;
+  }
+  case "hide-role": {
+    if (!opt.team || !opt.name) fail("hide-role needs --team and --name");
+    const d = await call("POST", "roles", { team: opt.team, name: opt.name, action: "hide" });
+    console.log(`Hidden ${opt.name} from ${opt.team}. Hidden roles: ${d.hiddenRoles.join(", ") || "(none)"}. Use show-role to re-enable it.`);
+    break;
+  }
+  case "show-role": {
+    if (!opt.team || !opt.name) fail("show-role needs --team and --name");
+    const d = await call("POST", "roles", { team: opt.team, name: opt.name, action: "show" });
+    console.log(`${opt.name} is now visible on ${opt.team}. Hidden roles: ${d.hiddenRoles.join(", ") || "(none)"}.`);
     break;
   }
   case "notes": {
@@ -70,5 +85,5 @@ switch (cmd) {
     break;
   }
   default:
-    fail("Commands: roster | hire | retire | create-team | notes");
+    fail("Commands: roster | hire | retire | create-team | hide-role | show-role | notes");
 }
