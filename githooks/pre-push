@@ -1,0 +1,40 @@
+#!/bin/sh
+# AI team guard — installed into .git/hooks/pre-push by install-hooks.ps1
+#
+# Always blocked (for everyone): pushing to main/master, deleting a remote branch,
+#   and force pushes (rewriting history that is already on the remote).
+# Blocked for the agents only (Claude Code sets CLAUDECODE=1): pushing anything
+#   that isn't a feature/* branch. Ninj's own pushes to other branches still work.
+
+zero=0000000000000000000000000000000000000000
+fail=0
+
+while read local_ref local_sha remote_ref remote_sha; do
+    branch=${remote_ref#refs/heads/}
+
+    case "$branch" in
+        main|master)
+            echo "pre-push: pushing to '$branch' is blocked. Open a PR instead." >&2
+            fail=1; continue ;;
+    esac
+
+    if [ "$local_sha" = "$zero" ]; then
+        echo "pre-push: deleting remote branch '$branch' is blocked." >&2
+        fail=1; continue
+    fi
+
+    if [ "$remote_sha" != "$zero" ] && ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+        echo "pre-push: force push to '$branch' is blocked (it would rewrite remote history)." >&2
+        fail=1; continue
+    fi
+
+    if [ -n "$CLAUDECODE" ]; then
+        case "$branch" in
+            feature/*) ;;
+            *) echo "pre-push: agents may only push feature/* branches (tried '$branch')." >&2
+               fail=1 ;;
+        esac
+    fi
+done
+
+exit $fail

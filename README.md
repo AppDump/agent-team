@@ -1,6 +1,27 @@
 # Agent Chat
 
-A local chat app for talking to your Claude Code agent team. Every agent in a project's `.claude/agents/` folder gets its own channel, plus a **Scrum Master** channel for the main session. Drop a task in, and the agents work on it on your machine, using your Claude subscription. No API key needed.
+A local chat app for talking to your Claude Code agent team. Every project you add gets a **Scrum Master** channel (drop tasks, run `/standup`) plus a channel per agent: **BA**, **Developer**, **QA**. The agents work on your machine, using your Claude subscription. No API key needed.
+
+## The team lives here, not in your repos
+
+`team/` is a Claude Code plugin (agents + `/standup`) that Agent Chat loads into every run with `--plugin-dir`. Nothing is added to the projects you point it at:
+
+| Where | What |
+|---|---|
+| `team/agents/` | BA, Developer, QA. They use the project's own skills when present (BMAD, review skills…) |
+| `team/commands/standup.md` | The Scrum Master's daily standup and workflow |
+| `data/<project>/team/` | That project's board, stories, QA reports and standup logs (git-ignored) |
+| `data/<project>/notes.md` | Project rules for the agents: ID style, conventions, URLs to avoid (git-ignored) |
+
+A project's own `.claude/agents` show up as extra channels too.
+
+To install the git pre-push guard in a repo (local only, never committed):
+
+```
+node bin/install-git-guard.mjs "D:\Development\my-repo"
+```
+
+Read-aloud standups: create an empty `voice.on` file in `data/<project>/team/` (Windows).
 
 ![Channels: Scrum Master, BA, Developer, QA](docs/screenshot.png)
 
@@ -86,10 +107,12 @@ npm test
 server.js             HTTP server, API, live updates (SSE)
 lib/runner.js         Runs claude -p per channel, parses stream-json, queues, stop
 lib/guard-rules.js    What needs approval
-lib/projects.js       Config, channel discovery, /command expansion
+lib/projects.js       Config, channels, team folder, /command expansion
+team/                 The agent team (Claude Code plugin)
 lib/store.js          JSONL chat history, sessions, approvals
 bin/guard.mjs         PreToolUse hook
 bin/notify.mjs        Post a card from a script
+bin/install-git-guard.mjs  Pre-push guard for a repo
 prompts/unattended.md Instructions added to every run
 public/               The web UI (no build step)
 ```

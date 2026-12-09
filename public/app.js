@@ -129,7 +129,7 @@
   function renderChips() {
     const chips = [];
     if (state.channel === "scrum-master") {
-      for (const c of state.commands) chips.push({ text: `/${c.name}`, title: c.description });
+      for (const c of state.commands.filter((c) => c.source === "team")) chips.push({ text: `/${c.name}`, title: c.description });
       if (state.commands.some((c) => c.name === "standup")) chips.push({ text: "/standup auto", title: "Run the approved plan without the meeting" });
       chips.push({ text: "What's the status?", title: "Quick update from the board" });
     }
