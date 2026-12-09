@@ -178,7 +178,7 @@
         const sub = doing ? doing.text : (lead ? "Team channel" : "Direct");
         return `<button class="channel ${active ? "active" : ""} ${doing ? "busy" : ""}" data-p="${esc(p.id)}" data-ch="${esc(c.id)}" title="${esc(sub)}">
           <span class="${lead ? "avatar hash" : avatarClass(c.id, chans)}">${lead ? "#" : esc(initials(c))}</span>
-          <span class="channel-text"><span class="channel-name">${esc(lead ? p.name.toLowerCase() : c.name)}${doing ? `<span class="spinner" aria-label="working"></span>` : ""}</span><span class="channel-sub">${esc(sub)}</span>${doing?.pct != null ? `<span class="row-bar"><i style="width:${doing.pct}%"></i></span>` : ""}</span>
+          <span class="channel-text"><span class="channel-name">${esc(lead ? p.name.toLowerCase() : memberName(p, c))}${doing ? `<span class="spinner" aria-label="working"></span>` : ""}</span><span class="channel-sub">${esc(sub)}</span>${doing?.pct != null ? `<span class="row-bar"><i style="width:${doing.pct}%"></i></span>` : ""}</span>
           ${unread ? `<span class="badge">${unread}</span>` : ""}
         </button>`;
       };
