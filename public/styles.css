@@ -65,6 +65,9 @@ code { font-family: var(--mono); font-size: .88em; background: var(--code-bg); p
 /* ---------- sidebar ---------- */
 .sidebar { background: var(--sidebar); color: var(--sidebar-text); display: flex; flex-direction: column; padding: 18px 12px 12px; gap: 6px; min-height: 0; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 14px; }
+.collapse-all { margin-left: auto; border: 0; background: transparent; color: var(--sidebar-muted); font-size: 11px; cursor: pointer; padding: 2px 4px; border-radius: 6px; }
+.collapse-all:hover { color: var(--sidebar-text); background: var(--sidebar-hover); }
+.collapse-all:focus-visible { outline: 2px solid #7fd6b9; outline-offset: 1px; }
 .brand-mark { width: 26px; height: 26px; border-radius: 8px; background: url(favicon.svg) center/cover; }
 .brand-name { font-weight: 650; letter-spacing: .2px; font-size: 16px; }
 .section-label { font-size: 11px; text-transform: uppercase; letter-spacing: .9px; color: var(--sidebar-muted); padding: 12px 8px 4px; }
@@ -74,6 +77,13 @@ code { font-family: var(--mono); font-size: .88em; background: var(--code-bg); p
 .project-meta .warn { color: #f0a070; }
 .team-label { font-size: 11px; text-transform: uppercase; letter-spacing: .9px; color: var(--sidebar-muted); padding: 14px 8px 4px; }
 .team-label.members { padding-top: 10px; }
+/* A project group heading doubles as its collapse toggle. */
+.group-toggle { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; background: transparent; cursor: pointer; text-align: left; border-radius: 7px; }
+.group-toggle:hover { color: var(--sidebar-text); }
+.group-toggle:focus-visible { outline: 2px solid #7fd6b9; outline-offset: 1px; }
+.group-toggle .group-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.group-toggle .caret { flex: none; width: 0; height: 0; border-left: 5px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform .15s ease; }
+.group-toggle[aria-expanded="true"] .caret { transform: rotate(90deg); }
 .avatar.hash { background: #34504a; font-size: 18px; font-weight: 500; }
 .channels { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; min-height: 0; }
 .channel { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px; border: 0; border-radius: 9px; background: transparent; color: var(--sidebar-text); text-align: left; cursor: pointer; }
