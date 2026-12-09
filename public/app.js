@@ -65,6 +65,16 @@
   function chById(id) { return state.channels.find((c) => c.id === id); }
   function timeOf(ts) { return new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
 
+  // Real team/crew/project members only (not the lead, Scrum Master one-on-one, or HR).
+  // Mirrors isTeamMember() in lib/projects.js.
+  function isTeamMember(ch) {
+    return ch?.kind === "agent" && (ch.source === "team" || ch.source === "crew" || ch.source === "project");
+  }
+  // "BA" -> "BA (Trinote)" for members; unchanged for the lead/SM/HR. Display-only.
+  function memberName(project, ch) {
+    return isTeamMember(ch) && project?.name ? `${ch.name} (${project.name})` : (ch?.name || "");
+  }
+
   // ---------- loading ----------
   // Each configured project is a team: a team channel (the Scrum Master) plus its members.
   async function loadProjects(keepSelection = false) {
@@ -92,7 +102,7 @@
   }
 
   function channelTitle(project, ch) {
-    return ch.kind === "lead" ? `# ${project.name.toLowerCase()}` : ch.name;
+    return ch.kind === "lead" ? `# ${project.name.toLowerCase()}` : memberName(project, ch);
   }
 
   async function selectChannel(projectId, chId) {
@@ -243,7 +253,7 @@
         let text = String(m.text || ""), spoken = "";
         const sm = text.match(/\n?\**Spoken summary:?\**:?\s*([^\n]+)\s*$/i);
         if (sm) { spoken = sm[1]; text = text.slice(0, sm.index); }
-        return `<div class="msg agent"><span class="${avatarClass(ch?.id)}">${esc(initials(ch))}</span><div class="body"><div class="who">${esc(ch?.name || m.agent)}<time>${timeOf(m.ts)}</time></div><div class="md">${md(text)}</div>${spoken ? `<div class="spoken">🔊 ${esc(spoken)}</div>` : ""}</div></div>`;
+        return `<div class="msg agent"><span class="${avatarClass(ch?.id)}">${esc(initials(ch))}</span><div class="body"><div class="who">${esc(ch ? memberName(state.project, ch) : m.agent)}<time>${timeOf(m.ts)}</time></div><div class="md">${md(text)}</div>${spoken ? `<div class="spoken">🔊 ${esc(spoken)}</div>` : ""}</div></div>`;
       }
       case "notice": {
         const icon = { good: "✓", attention: "!", info: "i" }[m.kind] || "i";
@@ -280,7 +290,8 @@
       return;
     }
     const info = progressInfo(st.progress);
-    const name = chById(state.channel)?.kind === "lead" ? "The team" : chById(state.channel)?.name || "Agent";
+    const chNow = chById(state.channel);
+    const name = chNow?.kind === "lead" ? "The team" : (chNow ? memberName(state.project, chNow) : null) || "Agent";
     const draw = () => {
       const secs = st.startedAt ? Math.floor((Date.now() - st.startedAt) / 1000) : 0;
       const t = secs >= 60 ? `${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s` : `${secs}s`;
