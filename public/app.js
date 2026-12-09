@@ -7,7 +7,7 @@
     chName: $("ch-name"), chDesc: $("ch-desc"), chAvatar: $("ch-avatar"),
     stop: $("stop"), reset: $("reset"), working: $("working"), workingText: $("working-text"),
     chips: $("chips"), connDot: $("conn-dot"), connText: $("conn-text"),
-    sidebar: $("sidebar"), menu: $("menu"),
+    sidebar: $("sidebar"), menu: $("menu"), collapseAll: $("collapse-all"),
   };
 
   const state = {
@@ -155,7 +155,29 @@
       : secs >= 60 ? `${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s` : `${secs}s`;
   };
 
+  // Sidebar collapse: each project group (its lead/group chat + members, and the
+  // Company/HR group) can be collapsed independently. State is persisted in
+  // localStorage keyed by project id; default is expanded. Mirrors the pure
+  // helpers in lib/projects.js (isGroupCollapsed/groupCollapseKey).
+  const collapseKey = (pid) => `ac.collapsed::${pid}`;
+  const isCollapsed = (pid) => store.get(collapseKey(pid)) === "1";
+  const allGroupIds = () => [state.hr, ...state.projects].map((p) => p.id);
+  function setCollapsed(pid, collapsed) {
+    store.set(collapseKey(pid), collapsed ? "1" : "0");
+    renderChannels();
+  }
+  // Collapse all when any group is open; otherwise expand all.
+  function toggleAll() {
+    const collapse = allGroupIds().some((id) => !isCollapsed(id));
+    for (const id of allGroupIds()) store.set(collapseKey(id), collapse ? "1" : "0");
+    renderChannels();
+  }
+  if (el.collapseAll) el.collapseAll.addEventListener("click", toggleAll);
+
   function renderChannels() {
+    // "Collapse all" when something is open, else "Expand all".
+    if (el.collapseAll) el.collapseAll.textContent =
+      allGroupIds().some((id) => !isCollapsed(id)) ? "Collapse all" : "Expand all";
     el.channels.innerHTML = [state.hr, ...state.projects].map((p) => {
       const chans = state.teams[p.id]?.channels || [];
       const teamRunning = state.status[key(p.id, "scrum-master")]?.running;
@@ -178,15 +200,26 @@
         const sub = doing ? doing.text : (lead ? "Team channel" : "Direct");
         return `<button class="channel ${active ? "active" : ""} ${doing ? "busy" : ""}" data-p="${esc(p.id)}" data-ch="${esc(c.id)}" title="${esc(sub)}">
           <span class="${lead ? "avatar hash" : avatarClass(c.id, chans)}">${lead ? "#" : esc(initials(c))}</span>
-          <span class="channel-text"><span class="channel-name">${esc(lead ? p.name.toLowerCase() : c.name)}${doing ? `<span class="spinner" aria-label="working"></span>` : ""}</span><span class="channel-sub">${esc(sub)}</span>${doing?.pct != null ? `<span class="row-bar"><i style="width:${doing.pct}%"></i></span>` : ""}</span>
+          <span class="channel-text"><span class="channel-name">${esc(lead ? p.name.toLowerCase() : memberName(p, c))}${doing ? `<span class="spinner" aria-label="working"></span>` : ""}</span><span class="channel-sub">${esc(sub)}</span>${doing?.pct != null ? `<span class="row-bar"><i style="width:${doing.pct}%"></i></span>` : ""}</span>
           ${unread ? `<span class="badge">${unread}</span>` : ""}
         </button>`;
       };
-      if (p.hr) return `<div class="team-label">Company</div>${chans.map(item).join("")}`;
+      const collapsed = isCollapsed(p.id);
+      // Clickable heading = the group's collapse toggle (a real <button>, so it's
+      // keyboard-focusable; Enter/Space activate it natively). aria-expanded and a
+      // rotating caret communicate the open/closed state.
+      const heading = (label) =>
+        `<button type="button" class="team-label group-toggle" data-group-toggle="${esc(p.id)}" aria-expanded="${collapsed ? "false" : "true"}">`
+        + `<span class="caret" aria-hidden="true"></span><span class="group-name">${label}</span></button>`;
+      if (p.hr) {
+        return heading("Company")
+          + (collapsed ? "" : chans.map(item).join(""));
+      }
       const lead = chans.filter((c) => c.kind === "lead");
       const members = chans.filter((c) => c.kind !== "lead");
-      return `<div class="team-label">${esc(p.name)} team</div>${lead.map(item).join("")}`
-        + (members.length ? `<div class="team-label members">Members</div>${members.map(item).join("")}` : "");
+      return heading(`${esc(p.name)} team`)
+        + (collapsed ? "" : lead.map(item).join("")
+            + (members.length ? `<div class="team-label members">Members</div>${members.map(item).join("")}` : ""));
     }).join("");
   }
 
@@ -452,6 +485,8 @@
   });
 
   el.channels.addEventListener("click", (e) => {
+    const toggle = e.target.closest("[data-group-toggle]");
+    if (toggle) { setCollapsed(toggle.dataset.groupToggle, !isCollapsed(toggle.dataset.groupToggle)); return; }
     const b = e.target.closest(".channel");
     if (b) selectChannel(b.dataset.p, b.dataset.ch);
   });
