@@ -19,13 +19,14 @@ try { input = JSON.parse(raw); } catch { process.exit(0); }
 const tool = input.tool_name || "";
 const toolInput = input.tool_input || {};
 
-// Background work outlives the run: the chat would show the agent as idle while it's still busy,
-// and nothing wakes the agent up to report the result. Send it back without bothering Ninj.
+// Claude Code's own background mode outlives the run: the chat would show the agent as idle
+// and nothing would wake it up. Long jobs go through Agent Chat instead, which tracks them.
 if (toolInput.run_in_background === true) {
   process.stderr.write(
-    "Agent Chat: don't run this in the background. Nothing wakes you up after your turn ends, and Ninj " +
-    "would see you as idle. Run it in the foreground (Bash allows a timeout up to 600000 ms), or split it " +
-    "into steps you wait for."
+    "Agent Chat: don't use run_in_background. For a job that takes longer than a few minutes, start it with " +
+    'node "$AGENT_CHAT_BG" --title "<what it does>" --command "<the command>". Agent Chat shows it as running ' +
+    "until it really finishes and then wakes you up with the result, so you can end your turn. " +
+    "Anything shorter: run it in the foreground (timeout up to 600000 ms)."
   );
   process.exit(2);
 }

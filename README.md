@@ -93,6 +93,16 @@ Then open http://127.0.0.1:4317. You can also add projects from the **+** button
 | `extraArgs` | Extra `claude` flags, e.g. `["--model", "sonnet"]`. |
 | `guard.extraBlocked` | Regex patterns this project's agents must never run without approval (staging URLs, production hosts…). |
 
+## Long-running work
+
+Claude Code's own background mode is blocked: the run would end, the chat would show the agent as idle, and nothing would wake it up. Agents start long jobs through Agent Chat instead:
+
+```bash
+node "$AGENT_CHAT_BG" --title "Transcribing the call" --command "python transcribe.py in.wav out.txt"
+```
+
+The member shows **Background: <title> · 4m 12s** with a spinner until the job really exits (you can stop it from the working bar). Then Agent Chat posts a card and wakes the agent with the exit code and the end of the output, so it continues and reports back. Jobs run in Git Bash on Windows, and the guard applies to them too.
+
 ## Posting into the chat from scripts or agents
 
 ```bash

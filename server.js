@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import { Store } from "./lib/store.js";
 import { Runner } from "./lib/runner.js";
 import { Attachments, publicView } from "./lib/attachments.js";
+import { Jobs } from "./lib/jobs.js";
+import { checkAction } from "./lib/guard-rules.js";
 import { loadConfig, saveConfig, listChannels, listCommands, LEAD_CHANNEL } from "./lib/projects.js";
 import { safeName } from "./lib/store.js";
 
@@ -19,6 +21,31 @@ const attachments = new Attachments({
   onUpdate: (project, m) => broadcast("attachment", { projectId: project.id, attachment: publicView(m) }),
 });
 const MAX_UPLOAD = 1024 * 1024 * 1024; // 1 GB
+
+// ---------- background jobs started by agents ----------
+const jobs = new Jobs({ dataDir: path.join(appRoot, "data") });
+const jobView = (j) => ({ id: j.id, title: j.title, startedAt: j.startedAt, channel: j.channel });
+jobs.on("change", (j) => broadcast("jobs", { projectId: j.projectId, channel: j.channel, jobs: jobs.list(j.projectId, j.channel).map(jobView) }));
+jobs.on("done", (j) => {
+  const project = findProject(j.projectId);
+  if (!project) return;
+  const secs = Math.round((j.endedAt - j.startedAt) / 1000);
+  const took = secs < 90 ? `${secs}s` : `${Math.round(secs / 60)} min`;
+  const ok = j.exitCode === 0;
+  const how = j.stopped ? "was stopped by Ninj" : j.exitCode == null ? "ended" : `finished with exit code ${j.exitCode}`;
+  const notice = store.appendMessage(project.id, j.channel, {
+    role: "notice", kind: ok ? "good" : "attention", from: "background",
+    title: `Background job ${j.stopped ? "stopped" : ok ? "finished" : "ended"}: ${j.title}`,
+    text: `It ${how} after ${took}. Log: \`${j.log}\``,
+  });
+  broadcast("message", { projectId: project.id, channel: j.channel, message: notice });
+  if (j.stopped) return;
+  // Wake the agent up so it can pick up where it left off and report back.
+  const text = `[Agent Chat] Your background job "${j.title}" ${how} after ${took}.\n\nLog: ${j.log}\nLast lines:\n\`\`\`\n${jobs.tail(j) || "(no output)"}\n\`\`\`\n\nContinue the task from here and report the result to Ninj.`;
+  const wake = store.appendMessage(project.id, j.channel, { role: "user", text, auto: true, label: "Job finished" });
+  broadcast("message", { projectId: project.id, channel: j.channel, message: wake });
+  runner.enqueue(project, j.channel, text);
+});
 
 // ---------- live events (Server-Sent Events) ----------
 const clients = new Set();
@@ -125,6 +152,22 @@ async function api(req, res, url) {
     return send(res, 201, { ok: true });
   }
 
+  // An agent starts a long-running job (bin/bg.mjs).
+  if (req.method === "POST" && parts[0] === "jobs" && parts.length === 1) {
+    const body = await readBody(req);
+    const project = findProject(body.project);
+    const channel = String(body.channel || LEAD_CHANNEL);
+    const command = String(body.command || "").trim();
+    if (!project || !command) return send(res, 400, { error: "project and command are required" });
+    const reason = checkAction("Bash", { command }, project.guard?.extraBlocked || []);
+    if (reason) return send(res, 403, { error: `${reason}: needs Ninj's approval. Run it in the foreground so the guard can ask him.` });
+    const j = jobs.start(project, { channel, title: body.title, command, cwd: body.cwd });
+    return send(res, 201, { id: j.id, title: j.title, log: j.log });
+  }
+  if (req.method === "POST" && parts[0] === "jobs" && parts[2] === "stop") {
+    return send(res, jobs.stop(parts[1]) ? 200 : 404, { ok: true });
+  }
+
   // Ninj clicked "Allow once" on a "Needs your permission" card.
   if (req.method === "POST" && parts[0] === "approvals" && parts.length === 1) {
     const body = await readBody(req);
@@ -163,7 +206,7 @@ async function api(req, res, url) {
 
     if (parts[2] === "channels" && parts.length === 3 && req.method === "GET") {
       if (!fs.existsSync(project.path)) return send(res, 200, { channels: [], commands: [], missing: true });
-      const channels = listChannels(project).map((c) => ({ ...c, ...runner.status(project.id, c.id), busy: runner.busyCount(project.id, c.id), busyProgress: runner.busyProgress(project.id, c.id) }));
+      const channels = listChannels(project).map((c) => ({ ...c, ...runner.status(project.id, c.id), busy: runner.busyCount(project.id, c.id), busyProgress: runner.busyProgress(project.id, c.id), jobs: jobs.list(project.id, c.id).map(jobView) }));
       return send(res, 200, { channels, commands: listCommands(project) });
     }
 

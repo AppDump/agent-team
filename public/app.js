@@ -12,7 +12,7 @@
 
   const state = {
     projects: [], teams: {}, project: null, channels: [], commands: [], channel: null,
-    messages: [], unread: {}, status: {}, busy: {}, busyProgress: {}, openGroups: new Set(),
+    messages: [], unread: {}, status: {}, busy: {}, busyProgress: {}, jobs: {}, openGroups: new Set(),
     pending: [],   // files attached to the next message
   };
 
@@ -75,6 +75,7 @@
         state.status[key(p.id, c.id)] = { running: c.running, queued: c.queued, startedAt: c.startedAt };
         state.busy[key(p.id, c.id)] = c.busy || 0;
         state.busyProgress[key(p.id, c.id)] = c.busyProgress || null;
+        state.jobs[key(p.id, c.id)] = c.jobs || [];
       }
     }
     if (!state.projects.length) return renderEmptyProject();
@@ -132,6 +133,12 @@
     return { text: `Step ${p.steps || 0} · ${p.current || "Starting…"}`, pct: null, plan: null };
   }
 
+  const since = (t) => {
+    const secs = Math.max(0, Math.floor((Date.now() - t) / 1000));
+    return secs >= 3600 ? `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}m`
+      : secs >= 60 ? `${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s` : `${secs}s`;
+  };
+
   function renderChannels() {
     el.channels.innerHTML = state.projects.map((p) => {
       const chans = state.teams[p.id]?.channels || [];
@@ -142,6 +149,8 @@
         const st = state.status[key(p.id, c.id)] || {};
         if (st.running) return progressInfo(st.progress) || { text: "Working…", pct: null };
         if (state.busy[key(p.id, c.id)]) return progressInfo(state.busyProgress[key(p.id, c.id)]) || { text: "On a task from the Scrum Master", pct: null };
+        const bg = state.jobs[key(p.id, c.id)] || [];
+        if (bg.length) return { text: `Background: ${bg[0].title} · ${since(bg[0].startedAt)}${bg.length > 1 ? ` (+${bg.length - 1})` : ""}`, pct: null };
         if (c.id === "scrum-master-direct" && teamRunning) return { text: `Working in #${p.name.toLowerCase()}`, pct: null };
         return null;
       };
@@ -219,7 +228,7 @@
     const ch = chById(m.agent || state.channel);
     switch (m.role) {
       case "user":
-        return `<div class="msg user ${m.auto ? "auto" : ""}"><div class="body"><div class="bubble md">${md(m.text)}</div>${fileLinks(m)}<div class="meta-line">${m.auto ? "Approval · " : ""}${timeOf(m.ts)}</div></div></div>`;
+        return `<div class="msg user ${m.auto ? "auto" : ""}"><div class="body"><div class="bubble md">${md(m.text)}</div>${fileLinks(m)}<div class="meta-line">${m.auto ? `${esc(m.label || "Approval")} · ` : ""}${timeOf(m.ts)}</div></div></div>`;
       case "agent": {
         // The "Spoken summary:" line is for the read-aloud hook; show it small and quiet.
         let text = String(m.text || ""), spoken = "";
@@ -250,8 +259,17 @@
     el.stop.hidden = !st.running;
     el.reset.disabled = Boolean(st.running);
     clearInterval(workingTimer);
-    if (!st.running) { el.working.hidden = true; return; }
+    const bg = state.jobs[key(state.project?.id, state.channel)] || [];
+    const jobsHtml = () => bg.map((j) =>
+      `<span class="w-job">⏳ <b>Background:</b> ${esc(j.title)} · ${since(j.startedAt)} <button type="button" class="link-btn" data-stopjob="${esc(j.id)}">Stop</button></span>`).join("");
+    if (!st.running && !bg.length) { el.working.hidden = true; return; }
     el.working.hidden = false;
+    if (!st.running) {
+      const drawJobs = () => { el.workingText.innerHTML = jobsHtml(); };
+      drawJobs();
+      workingTimer = setInterval(drawJobs, 1000);
+      return;
+    }
     const info = progressInfo(st.progress);
     const name = chById(state.channel)?.kind === "lead" ? "The team" : chById(state.channel)?.name || "Agent";
     const draw = () => {
@@ -262,7 +280,8 @@
         + (info ? `<span class="w-now">${esc(info.text)}</span>` : "")
         + (info?.pct != null ? `<span class="w-bar"><i style="width:${info.pct}%"></i></span>` : "")
         + (info?.plan ? `<details class="w-plan" ${state.planOpen ? "open" : ""}><summary>Plan</summary><ul>${info.plan.map((it) =>
-            `<li class="${it.status}">${it.status === "completed" ? "✓" : it.status === "in_progress" ? "▸" : "○"} ${esc(it.status === "in_progress" ? it.active : it.text)}</li>`).join("")}</ul></details>` : "");
+            `<li class="${it.status}">${it.status === "completed" ? "✓" : it.status === "in_progress" ? "▸" : "○"} ${esc(it.status === "in_progress" ? it.active : it.text)}</li>`).join("")}</ul></details>` : "")
+        + jobsHtml();
     };
     draw();
     workingTimer = setInterval(() => {
@@ -274,6 +293,12 @@
       head.innerHTML = `<b>${esc(name)} is working</b> · ${t}${st.queued ? ` · ${st.queued} queued` : ""}`;
     }, 1000);
   }
+  el.working.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-stopjob]");
+    if (b) { b.disabled = true; api(`/jobs/${encodeURIComponent(b.dataset.stopjob)}/stop`, { method: "POST" }).catch((err) => alertInline(err.message)); }
+  });
+  // Keep "Background: … · 4m 12s" ticking in the sidebar.
+  setInterval(() => { if (Object.values(state.jobs).some((l) => l?.length)) renderChannels(); }, 5000);
   el.working.addEventListener("toggle", (e) => { if (e.target.matches?.(".w-plan")) state.planOpen = e.target.open; }, true);
 
   function renderEmptyProject() {
@@ -310,6 +335,13 @@
       renderChannels();
       if (state.project?.id === s.projectId && state.channel === s.channel) { renderWorking(); renderMessages(); }
       voiceOnStatus(s);
+    });
+
+    es.addEventListener("jobs", (e) => {
+      const j = JSON.parse(e.data);
+      state.jobs[key(j.projectId, j.channel)] = j.jobs;
+      renderChannels();
+      if (state.project?.id === j.projectId && state.channel === j.channel) renderWorking();
     });
 
     es.addEventListener("busy", (e) => {

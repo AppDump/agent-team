@@ -178,6 +178,8 @@ code { font-family: var(--mono); font-size: .88em; background: var(--code-bg); p
 .w-bar i, .row-bar i { display: block; height: 100%; background: var(--accent); transition: width .4s ease; }
 .row-bar { margin-top: 5px; background: #ffffff1f; }
 .row-bar i { background: #7fd6b9; }
+.w-job { color: var(--text); }
+.link-btn { border: 0; background: none; color: var(--danger); cursor: pointer; padding: 0 4px; font-size: 12px; text-decoration: underline; }
 .w-plan summary { cursor: pointer; width: fit-content; }
 .w-plan ul { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 160px; overflow-y: auto; }
 .w-plan li.completed { color: var(--muted); text-decoration: line-through; }
