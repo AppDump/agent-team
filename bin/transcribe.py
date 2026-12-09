@@ -3,8 +3,23 @@ Usage: python transcribe.py <audio> <output.txt>
 Model: set AGENT_CHAT_WHISPER_MODEL (default "base"; "small" is more accurate but slower)."""
 import os
 import sys
+import wave
 
+import numpy as np
 from faster_whisper import WhisperModel
+
+
+def load_wav(path):
+    """Read the 16 kHz mono WAV that Agent Chat makes with ffmpeg.
+    (Avoids faster-whisper's own decoder, which breaks with some PyAV versions.)"""
+    with wave.open(path, "rb") as w:
+        if w.getsampwidth() != 2:
+            raise ValueError("expected 16-bit PCM WAV")
+        frames = w.readframes(w.getnframes())
+        audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+        if w.getnchannels() > 1:
+            audio = audio.reshape(-1, w.getnchannels()).mean(axis=1)
+        return audio
 
 
 def stamp(t):
@@ -15,7 +30,8 @@ def stamp(t):
 def main():
     src, dst = sys.argv[1], sys.argv[2]
     model = WhisperModel(os.environ.get("AGENT_CHAT_WHISPER_MODEL", "base"), device="cpu", compute_type="int8")
-    segments, info = model.transcribe(src, vad_filter=True)
+    audio = load_wav(src) if src.lower().endswith(".wav") else src
+    segments, info = model.transcribe(audio, vad_filter=True)
     lines = [f"# Transcript (language: {info.language}, {stamp(info.duration)} long)", ""]
     for s in segments:
         lines.append(f"[{stamp(s.start)}] {s.text.strip()}")
