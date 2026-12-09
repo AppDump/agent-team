@@ -9,7 +9,7 @@ import { Runner } from "./lib/runner.js";
 import { Attachments, publicView } from "./lib/attachments.js";
 import { Jobs } from "./lib/jobs.js";
 import { checkAction } from "./lib/guard-rules.js";
-import { loadConfig, saveConfig, listChannels, listCommands, LEAD_CHANNEL, HR_ID, hrProject, crewDir, notesFile, validAgentName, BUILTIN_ROLES } from "./lib/projects.js";
+import { loadConfig, saveConfig, listChannels, listCommands, LEAD_CHANNEL, HR_ID, hrProject, crewDir, notesFile, validAgentName, BUILTIN_ROLES, parseMentions } from "./lib/projects.js";
 import { execFileSync } from "node:child_process";
 import { safeName } from "./lib/store.js";
 
@@ -94,6 +94,35 @@ function projectView(p) {
     id: p.id, name: p.name || path.basename(p.path), path: p.path, exists: fs.existsSync(p.path),
     permissionMode: p.permissionMode || cfg.permissionMode,
   };
+}
+
+// @-mention fan-out (AC-004): route a team-channel message to each mentioned member's
+// own channel, as if Ninj had typed it there, then post a notice in the team channel.
+// `chans` is listChannels(project); `fan` is the parseMentions() result; `files` are the
+// attachments on the original message (v1: the same files go to every mentioned member).
+function fanOutMentions(project, chans, fan, files) {
+  const byId = new Map(chans.map((c) => [c.id, c]));
+  // Cleaned text with resolved mentions stripped; fall back to nothing-but-mentions case.
+  const taskText = fan.cleaned || "Please look at the above.";
+  const ready = files.length ? attachments.ready(project, files.map((m) => m.id)) : null;
+  const names = [];
+  for (const id of fan.targets) {
+    const ch = byId.get(id);
+    if (!ch) continue;
+    names.push(ch.name);
+    const msg = store.appendMessage(project.id, id, {
+      role: "user", text: taskText, routedFrom: LEAD_CHANNEL,
+      ...(files.length ? { attachments: files.map((m) => ({ id: m.id, name: m.name, size: m.size, kind: m.kind })) } : {}),
+    });
+    broadcast("message", { projectId: project.id, channel: id, message: msg });
+    runner.enqueue(project, id, taskText, ready, files.map((m) => m.id));
+  }
+  const notice = store.appendMessage(project.id, LEAD_CHANNEL, {
+    role: "notice", kind: "info", from: "routing",
+    title: `Routed to ${names.join(", ")}`,
+    text: `Sent to ${names.length > 1 ? "their channels" : "their channel"} — see ${names.length > 1 ? "them" : "it"} for progress.`,
+  });
+  broadcast("message", { projectId: project.id, channel: LEAD_CHANNEL, message: notice });
 }
 
 // Blocks other websites from driving your agents: only same-origin requests to localhost,
@@ -345,6 +374,18 @@ async function api(req, res, url) {
           ...(files.length ? { attachments: files.map((m) => ({ id: m.id, name: m.name, size: m.size, kind: m.kind })) } : {}),
         });
         broadcast("message", { projectId: project.id, channel, message });
+
+        // @-mention fan-out (AC-004): in the team/lead channel only, a message that tags
+        // real members routes to each member's own channel instead of running the Scrum
+        // Master. No valid mention (or non-lead channel) falls through to the default path.
+        const chans = listChannels(project);
+        const leadCh = chans.find((c) => c.id === channel);
+        const fan = leadCh?.kind === "lead" ? parseMentions(project, text) : { targets: [] };
+        if (fan.targets.length) {
+          fanOutMentions(project, chans, fan, files);
+          return send(res, 201, { message });
+        }
+
         runner.enqueue(project, channel, text, files.length ? attachments.ready(project, files.map((m) => m.id)) : null, files.map((m) => m.id));
         return send(res, 201, { message });
       }

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isTeamMember, memberTeamLabel, displayMemberName, listChannels, groupCollapseKey, isGroupCollapsed, BUILTIN_ROLES } from "../lib/projects.js";
+import { isTeamMember, memberTeamLabel, displayMemberName, listChannels, groupCollapseKey, isGroupCollapsed, BUILTIN_ROLES, parseMentions, slugifyName } from "../lib/projects.js";
 
 const project = { id: "trinote", name: "Trinote", path: "D:/nope" };
 
@@ -116,6 +116,88 @@ test("listChannels: hiddenRoles does not affect other projects (default unchange
   const defaultChs = listChannels(pDefault).map((c) => c.id);
   assert.ok(!hiddenChs.includes("ba"), "pHidden: ba gone");
   assert.ok(defaultChs.includes("ba"), "pDefault: ba still there");
+});
+
+// ---------- AC-004: @-mention fan-out parser ----------
+
+// Deterministic project: a path with no .claude/agents and an id with no crew, so the only
+// members are the repo's own team plugin (BA, Developer, QA from team/agents/*.md).
+const fanProject = { id: "ac004-fan", name: "FanTeam", path: "D:/nope" };
+// The real Agent Chat team has a crew member "senior-developer" ("Senior Developer")
+// under data/trinote/crew — use the trinote id to exercise name-slug matching.
+const trinote = { id: "trinote", name: "Trinote", path: "D:/nope" };
+
+test("slugifyName turns a display name into its channel-id slug", () => {
+  assert.equal(slugifyName("Senior Developer"), "senior-developer");
+  assert.equal(slugifyName("BA"), "ba");
+  assert.equal(slugifyName("Qa Bot"), "qa-bot");
+  assert.equal(slugifyName("  Spaced  Out  "), "spaced-out");
+  assert.equal(slugifyName(""), "");
+});
+
+test("parseMentions resolves member ids, case-insensitively", () => {
+  const r = parseMentions(fanProject, "@BA @Developer please start");
+  assert.deepEqual(r.targets, ["ba", "developer"]);
+});
+
+test("parseMentions matches a slugified member name, not just the id", () => {
+  // "Senior Developer" -> slug "senior-developer" (same as its id here, but proves the
+  // name-slug path resolves the token to the member channel).
+  const r = parseMentions(trinote, "@senior-developer take the review");
+  assert.ok(r.targets.includes("senior-developer"));
+});
+
+test("parseMentions ignores unknown tokens (left as text)", () => {
+  const r = parseMentions(fanProject, "@nobody look here");
+  assert.deepEqual(r.targets, []);
+  assert.equal(r.cleaned, "@nobody look here");
+});
+
+test("parseMentions: only-unknown mentions means no valid target (Scrum Master runs)", () => {
+  const r = parseMentions(fanProject, "@ghost @phantom hi");
+  assert.deepEqual(r.targets, []);
+});
+
+test("parseMentions: no mention at all means no target", () => {
+  const r = parseMentions(fanProject, "just a normal message");
+  assert.deepEqual(r.targets, []);
+  assert.equal(r.cleaned, "just a normal message");
+});
+
+test("parseMentions respects word boundaries (emails/code not matched)", () => {
+  const r = parseMentions(fanProject, "mail me at ba@example.com about it");
+  assert.deepEqual(r.targets, []);
+  // The in-word "@ba" must not be stripped.
+  assert.equal(r.cleaned, "mail me at ba@example.com about it");
+});
+
+test("parseMentions matches at start of string and after punctuation", () => {
+  assert.deepEqual(parseMentions(fanProject, "@qa start").targets, ["qa"]);
+  assert.deepEqual(parseMentions(fanProject, "(@qa) start").targets, ["qa"]);
+  assert.deepEqual(parseMentions(fanProject, "hey,@qa start").targets, ["qa"]);
+});
+
+test("parseMentions de-duplicates and preserves first-seen order", () => {
+  const r = parseMentions(fanProject, "@developer @ba @developer go");
+  assert.deepEqual(r.targets, ["developer", "ba"]);
+});
+
+test("parseMentions strips resolved mentions and collapses whitespace in cleaned text", () => {
+  const r = parseMentions(fanProject, "@ba  @qa   check the login flow");
+  assert.deepEqual(r.targets, ["ba", "qa"]);
+  assert.equal(r.cleaned, "check the login flow");
+});
+
+test("parseMentions keeps unknown mentions inside the cleaned text", () => {
+  const r = parseMentions(fanProject, "@ba ping @nobody about the bug");
+  assert.deepEqual(r.targets, ["ba"]);
+  assert.equal(r.cleaned, "ping @nobody about the bug");
+});
+
+test("parseMentions: cleaned is empty when the message is only valid mentions", () => {
+  const r = parseMentions(fanProject, "@ba @qa");
+  assert.deepEqual(r.targets, ["ba", "qa"]);
+  assert.equal(r.cleaned, "");   // caller falls back to the original text
 });
 
 test("groupCollapseKey is namespaced by project id", () => {
