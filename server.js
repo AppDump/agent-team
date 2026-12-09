@@ -9,7 +9,8 @@ import { Runner } from "./lib/runner.js";
 import { Attachments, publicView } from "./lib/attachments.js";
 import { Jobs } from "./lib/jobs.js";
 import { checkAction } from "./lib/guard-rules.js";
-import { loadConfig, saveConfig, listChannels, listCommands, LEAD_CHANNEL } from "./lib/projects.js";
+import { loadConfig, saveConfig, listChannels, listCommands, LEAD_CHANNEL, HR_ID, hrProject, crewDir, notesFile, validAgentName } from "./lib/projects.js";
+import { execFileSync } from "node:child_process";
 import { safeName } from "./lib/store.js";
 
 const appRoot = path.dirname(fileURLToPath(import.meta.url));
@@ -83,6 +84,7 @@ function readBody(req) {
 
 function findProject(idOrName) {
   if (!idOrName) return null;
+  if (idOrName === HR_ID) return hrProject();
   const s = safeName(idOrName);
   return cfg.projects.find((p) => p.id === idOrName || p.id === s || safeName(path.basename(p.path)) === s) || null;
 }
@@ -150,6 +152,85 @@ async function api(req, res, url) {
     const message = store.appendMessage(project.id, channel, msg);
     broadcast("message", { projectId: project.id, channel, message });
     return send(res, 201, { ok: true });
+  }
+
+  // ---------- HR: hire agents, create teams ----------
+  if (parts[0] === "hr") {
+    if (req.method === "GET" && parts[1] === "roster") {
+      return send(res, 200, cfg.projects.map((p) => ({
+        id: p.id, name: p.name, path: p.path,
+        members: fs.existsSync(p.path) ? listChannels(p).filter((c) => c.agentArg).map((c) => ({ name: c.id, source: c.source, description: c.description })) : [],
+      })));
+    }
+    if (req.method !== "POST") return send(res, 405, { error: "POST only" });
+    const body = await readBody(req);
+
+    if (parts[1] === "teams") {
+      const name = String(body.name || "").trim();
+      const dir = String(body.path || "").trim();
+      if (!name) return send(res, 400, { error: "A team name is required." });
+      if (!dir || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return send(res, 400, { error: `Folder not found: ${dir}` });
+      if (cfg.projects.some((p) => path.resolve(p.path) === path.resolve(dir))) return send(res, 409, { error: "A team already works in that folder." });
+      let id = safeName(body.id || name);
+      if (id === HR_ID) id = `${id}-team`;
+      while (cfg.projects.some((p) => p.id === id)) id += "-2";
+      const addDirs = (Array.isArray(body.addDirs) ? body.addDirs : []).map(String).filter((d) => fs.existsSync(d));
+      const project = { id, name, path: dir, ...(addDirs.length ? { addDirs } : {}) };
+      const extra = (Array.isArray(body.blocked) ? body.blocked : []).map(String).filter((r) => { try { new RegExp(r); return true; } catch { return false; } });
+      if (extra.length) project.guard = { extraBlocked: extra };
+      cfg.projects.push(project);
+      saveConfig(configFile, cfg);
+      if (body.notes) { fs.mkdirSync(path.dirname(notesFile(project)), { recursive: true }); fs.writeFileSync(notesFile(project), String(body.notes), "utf8"); }
+      // Push guard for git repos (local .git/hooks only, never committed).
+      let guard = "not a git repo, so no push guard";
+      if (fs.existsSync(path.join(dir, ".git"))) {
+        try { execFileSync(process.execPath, [path.join(appRoot, "bin", "install-git-guard.mjs"), dir], { encoding: "utf8" }); guard = "push guard installed"; }
+        catch (e) { guard = `push guard not installed: ${String(e.stderr || e.message).trim()}`; }
+      }
+      broadcast("teams", {});
+      return send(res, 201, { id, name, path: dir, guard });
+    }
+
+    if (parts[1] === "agents") {
+      const project = findProject(body.team);
+      if (!project || project.hr) return send(res, 404, { error: `Unknown team: ${body.team}` });
+      const name = String(body.name || "").trim().toLowerCase();
+      if (!validAgentName(name)) return send(res, 400, { error: "Agent name must be lowercase letters, digits and dashes (2-31 chars), and not a built-in role (ba, developer, qa, hr, scrum-master)." });
+      const dir = path.join(crewDir(project, true), "agents");
+      const file = path.join(dir, `${name}.md`);
+
+      if (parts[2] === "remove") {
+        if (!fs.existsSync(file)) return send(res, 404, { error: `${name} isn't a hired member of ${project.name}.` });
+        const retired = path.join(crewDir(project), "retired");
+        fs.mkdirSync(retired, { recursive: true });
+        fs.renameSync(file, path.join(retired, `${name}-${new Date().toISOString().slice(0, 10)}.md`));
+        broadcast("teams", {});
+        return send(res, 200, { ok: true, retired: true });
+      }
+
+      const description = String(body.description || "").replace(/\s+/g, " ").trim();
+      const prompt = String(body.prompt || "").trim();
+      if (description.length < 10) return send(res, 400, { error: "Give the agent a description (when the Scrum Master should use it)." });
+      if (prompt.length < 50) return send(res, 400, { error: "The agent's instructions are too short." });
+      const model = ["sonnet", "opus", "haiku", "inherit"].includes(body.model) ? body.model : "inherit";
+      const exists = fs.existsSync(file);
+      if (exists && !body.replace) return send(res, 409, { error: `${name} already exists on ${project.name}. Pass replace to update it.` });
+      const md = `---\nname: ${name}\ndescription: ${description.replace(/\n/g, " ")}\nmodel: ${model}\n---\n\n${prompt}\n`;
+      fs.writeFileSync(file, md, "utf8");
+      broadcast("teams", {});
+      return send(res, exists ? 200 : 201, { team: project.id, name, subagent_type: `crew:${name}`, updated: exists });
+    }
+
+    if (parts[1] === "notes") {
+      const project = findProject(body.team);
+      if (!project || project.hr) return send(res, 404, { error: `Unknown team: ${body.team}` });
+      const file = notesFile(project);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      if (body.mode === "append") fs.appendFileSync(file, `\n${String(body.notes || "")}\n`, "utf8");
+      else fs.writeFileSync(file, String(body.notes || ""), "utf8");
+      return send(res, 200, { ok: true, file });
+    }
+    return send(res, 404, { error: "Unknown HR action." });
   }
 
   // An agent starts a long-running job (bin/bg.mjs).
@@ -244,7 +325,7 @@ async function api(req, res, url) {
           ...(files.length ? { attachments: files.map((m) => ({ id: m.id, name: m.name, size: m.size, kind: m.kind })) } : {}),
         });
         broadcast("message", { projectId: project.id, channel, message });
-        runner.enqueue(project, channel, text, files.length ? attachments.ready(project, files.map((m) => m.id)) : null);
+        runner.enqueue(project, channel, text, files.length ? attachments.ready(project, files.map((m) => m.id)) : null, files.map((m) => m.id));
         return send(res, 201, { message });
       }
       if (action === "uploads" && req.method === "POST") {
@@ -290,6 +371,9 @@ const server = http.createServer(async (req, res) => {
     send(res, 500, { error: err.message });
   }
 });
+
+// Pick up agent runs (and queued messages) that were going when Agent Chat last stopped.
+runner.resume(findProject, attachments);
 
 server.listen(cfg.port, "127.0.0.1", () => {
   console.log(`Agent Chat running at http://127.0.0.1:${cfg.port}`);

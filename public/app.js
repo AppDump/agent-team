@@ -11,7 +11,8 @@
   };
 
   const state = {
-    projects: [], teams: {}, project: null, channels: [], commands: [], channel: null,
+    projects: [], teams: {}, project: null,
+    hr: { id: "hr", name: "HR", hr: true }, channels: [], commands: [], channel: null,
     messages: [], unread: {}, status: {}, busy: {}, busyProgress: {}, jobs: {}, openGroups: new Set(),
     pending: [],   // files attached to the next message
   };
@@ -66,9 +67,9 @@
 
   // ---------- loading ----------
   // Each configured project is a team: a team channel (the Scrum Master) plus its members.
-  async function loadProjects() {
+  async function loadProjects(keepSelection = false) {
     state.projects = await api("/projects");
-    for (const p of state.projects) {
+    for (const p of [state.hr, ...state.projects]) {
       const data = await api(`/projects/${encodeURIComponent(p.id)}/channels`).catch(() => ({ channels: [], commands: [], missing: true }));
       state.teams[p.id] = data;
       for (const c of data.channels) {
@@ -78,9 +79,14 @@
         state.jobs[key(p.id, c.id)] = c.jobs || [];
       }
     }
-    if (!state.projects.length) return renderEmptyProject();
+    if (keepSelection && state.project) {
+      state.channels = state.teams[state.project.id]?.channels || state.channels;
+      renderChannels();
+      return;
+    }
+    if (!state.projects.length) { await selectChannel("hr", "hr"); return; }
     const [savedP, savedC] = (store.get("ac.sel") || "").split("::");
-    const p = state.projects.find((x) => x.id === savedP) || state.projects[0];
+    const p = [state.hr, ...state.projects].find((x) => x.id === savedP) || state.projects[0];
     const ch = state.teams[p.id]?.channels.find((c) => c.id === savedC) ? savedC : "scrum-master";
     await selectChannel(p.id, ch);
   }
@@ -90,7 +96,7 @@
   }
 
   async function selectChannel(projectId, chId) {
-    const project = state.projects.find((p) => p.id === projectId);
+    const project = [state.hr, ...state.projects].find((p) => p.id === projectId);
     const team = state.teams[projectId];
     if (!project || !team) return;
     if (state.project && state.project.id !== projectId) { state.pending = []; renderPending(); }
@@ -140,7 +146,7 @@
   };
 
   function renderChannels() {
-    el.channels.innerHTML = state.projects.map((p) => {
+    el.channels.innerHTML = [state.hr, ...state.projects].map((p) => {
       const chans = state.teams[p.id]?.channels || [];
       const teamRunning = state.status[key(p.id, "scrum-master")]?.running;
       // What a member is doing right now: its own chat, work handed over by the Scrum Master,
@@ -166,6 +172,7 @@
           ${unread ? `<span class="badge">${unread}</span>` : ""}
         </button>`;
       };
+      if (p.hr) return `<div class="team-label">Company</div>${chans.map(item).join("")}`;
       const lead = chans.filter((c) => c.kind === "lead");
       const members = chans.filter((c) => c.kind !== "lead");
       return `<div class="team-label">${esc(p.name)} team</div>${lead.map(item).join("")}`
@@ -195,7 +202,9 @@
       el.messages.innerHTML = `<div class="empty"><h3>${esc(ch ? channelTitle(state.project, ch) : "")}</h3><p>${
         state.channel === "scrum-master"
           ? "This is the team channel. Drop a task here, or type <code>/standup</code> to start the daily standup. The Scrum Master hands work to the BA, Developer and QA."
-          : `Talk to ${esc(ch?.name)} directly. It works in this project's folder and remembers this conversation.`
+          : state.project?.hr
+            ? "Ask HR to hire an agent for a team (e.g. <i>“hire a UX designer for Trinote”</i>) or to set up a new team for a project folder."
+            : `Talk to ${esc(ch?.name)} directly. It works in this project's folder and remembers this conversation.`
       }</p></div>`;
       return;
     }
@@ -336,6 +345,8 @@
       if (state.project?.id === s.projectId && state.channel === s.channel) { renderWorking(); renderMessages(); }
       voiceOnStatus(s);
     });
+
+    es.addEventListener("teams", () => { loadProjects(true).catch(() => {}); });
 
     es.addEventListener("jobs", (e) => {
       const j = JSON.parse(e.data);

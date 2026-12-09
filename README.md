@@ -33,6 +33,16 @@ Read-aloud standups: create an empty `voice.on` file in `data/<project>/team/` (
 - Messages you send while an agent is busy are queued and run in order.
 - `/command` messages are expanded from the project's `.claude/commands/` (e.g. `/standup`, `/standup auto`).
 
+## HR: hiring agents and creating teams
+
+**HR** sits under *Company* in the sidebar. Ask it in plain words:
+
+- "Hire a UX designer for Trinote": HR reads the project, writes the agent's instructions using the skills that exist, and adds it to that team only. It gets its own chat, and the Scrum Master can hand it work (`crew:<name>`).
+- "Create a team for C:\\Work\\intelliforia": the new team gets a channel, Scrum Master, BA, Developer and QA, project notes, and the push guard if it's a git repo.
+- "Retire the UX designer": the agent is removed from the team, and its definition is kept in `data/<team>/crew/retired/`.
+
+HR works through `bin/hr.mjs` (roster, hire, retire, create-team, notes), which validates every change. Hired agents live in `data/<team>/crew/` (a small Claude Code plugin per team), never in your repos.
+
 ## Attaching files
 
 Click 📎, drag files onto the chat, or paste a screenshot. Files are saved in the project's team folder and prepared for the agents:
@@ -92,6 +102,10 @@ Then open http://127.0.0.1:4317. You can also add projects from the **+** button
 | `permissionMode` | `bypassPermissions` (fully independent), `auto`, `acceptEdits`, or `default`. Can be set per project. |
 | `extraArgs` | Extra `claude` flags, e.g. `["--model", "sonnet"]`. |
 | `guard.extraBlocked` | Regex patterns this project's agents must never run without approval (staging URLs, production hosts…). |
+
+## Updates never stop the agents
+
+Agent runs don't depend on Agent Chat staying up: each run writes its output to a file in `data/<team>/runs/`, which Agent Chat follows. If you restart Agent Chat (for example after an update), it reconnects to runs that are still going, rebuilds their progress and spinners from those files, and keeps queued messages. Restart whenever you like.
 
 ## Long-running work
 

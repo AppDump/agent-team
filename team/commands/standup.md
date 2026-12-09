@@ -13,6 +13,8 @@ You run the main session. Your team members are subagents you launch with the Ag
 | `team:developer` | Builds a Ready story on its own `feature/<ID>` branch, with tests | qa |
 | `team:qa` | Reviews the diff and tests the change locally | developer (fail) or Ninj (pass) |
 
+Your system prompt lists the whole team under "Your team", including any members HR hired for this project (`crew:<name>`). Hand them work that fits their role, the same way.
+
 Subagents can't launch other subagents, so **you** are the only one who hands work between them.
 
 **The team folder** (its absolute path is in your system prompt under "Team folder") holds everything the team knows. It is outside the repo, so nothing here is committed:
