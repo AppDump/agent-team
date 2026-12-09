@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Store } from "./lib/store.js";
 import { Runner } from "./lib/runner.js";
+import { Attachments, publicView } from "./lib/attachments.js";
 import { loadConfig, saveConfig, listChannels, listCommands, LEAD_CHANNEL } from "./lib/projects.js";
 import { safeName } from "./lib/store.js";
 
@@ -13,6 +14,11 @@ const appRoot = path.dirname(fileURLToPath(import.meta.url));
 let { cfg, file: configFile } = loadConfig(appRoot);
 const store = new Store(path.join(appRoot, "data"));
 const runner = new Runner({ store, getConfig: () => cfg, appRoot });
+const attachments = new Attachments({
+  appRoot, getConfig: () => cfg,
+  onUpdate: (project, m) => broadcast("attachment", { projectId: project.id, attachment: publicView(m) }),
+});
+const MAX_UPLOAD = 1024 * 1024 * 1024; // 1 GB
 
 // ---------- live events (Server-Sent Events) ----------
 const clients = new Set();
@@ -160,6 +166,17 @@ async function api(req, res, url) {
       return send(res, 200, { channels, commands: listCommands(project) });
     }
 
+    if (parts[2] === "attachments" && parts[3] && req.method === "GET") {
+      const m = attachments.get(project, parts[3]);
+      if (!m || !fs.existsSync(m.file)) return send(res, 404, { error: "File not found." });
+      res.writeHead(200, {
+        "Content-Type": "application/octet-stream",
+        "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(m.name)}`,
+        "Content-Length": fs.statSync(m.file).size,
+      });
+      return fs.createReadStream(m.file).pipe(res);
+    }
+
     if (parts[2] === "channels" && parts[3]) {
       const channel = parts[3];
       const known = fs.existsSync(project.path) && listChannels(project).some((c) => c.id === channel);
@@ -173,12 +190,23 @@ async function api(req, res, url) {
       }
       if (action === "messages" && req.method === "POST") {
         const body = await readBody(req);
-        const text = String(body.text || "").trim();
-        if (!text) return send(res, 400, { error: "Empty message." });
-        const message = store.appendMessage(project.id, channel, { role: "user", text });
+        const ids = (Array.isArray(body.attachments) ? body.attachments : []).map(String).slice(0, 20);
+        const files = ids.map((id) => attachments.get(project, id)).filter(Boolean);
+        let text = String(body.text || "").trim();
+        if (!text && !files.length) return send(res, 400, { error: "Empty message." });
+        if (!text) text = files.length > 1 ? "Please look at the attached files." : "Please look at the attached file.";
+        const message = store.appendMessage(project.id, channel, {
+          role: "user", text,
+          ...(files.length ? { attachments: files.map((m) => ({ id: m.id, name: m.name, size: m.size, kind: m.kind })) } : {}),
+        });
         broadcast("message", { projectId: project.id, channel, message });
-        runner.enqueue(project, channel, text);
+        runner.enqueue(project, channel, text, files.length ? attachments.ready(project, files.map((m) => m.id)) : null);
         return send(res, 201, { message });
+      }
+      if (action === "uploads" && req.method === "POST") {
+        const name = url.searchParams.get("name") || "file";
+        const m = await attachments.save(project, name, req, MAX_UPLOAD);
+        return send(res, 201, publicView(m));
       }
       if (action === "stop" && req.method === "POST") {
         runner.stop(project.id, channel);

@@ -33,6 +33,19 @@ Read-aloud standups: create an empty `voice.on` file in `data/<project>/team/` (
 - Messages you send while an agent is busy are queued and run in order.
 - `/command` messages are expanded from the project's `.claude/commands/` (e.g. `/standup`, `/standup auto`).
 
+## Attaching files
+
+Click 📎, drag files onto the chat, or paste a screenshot. Files are saved in the project's team folder and prepared for the agents:
+
+| File | What the agent gets |
+|---|---|
+| PDF, images, text | The file itself (Claude Code reads these directly) |
+| Word (.docx), Excel (.xlsx) | A Markdown copy, plus the original for calculations (needs Python with `python-docx` / `openpyxl`) |
+| Video | Still frames every few seconds, with timestamps in the file names, plus an audio transcript (needs `ffmpeg`) |
+| Audio | A transcript |
+
+Transcripts are made locally with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (`pip install faster-whisper`), so recordings never leave your machine. Set `AGENT_CHAT_WHISPER_MODEL=small` for better accuracy. `"python"` in config.json picks the Python to use.
+
 ## Agents work independently, and you're told when they need you
 
 By default, runs use `permissionMode: "bypassPermissions"`: once you give a task, nothing stops to ask. Two things keep you in the loop:
@@ -110,6 +123,8 @@ lib/guard-rules.js    What needs approval
 lib/projects.js       Config, channels, team folder, /command expansion
 team/                 The agent team (Claude Code plugin)
 lib/store.js          JSONL chat history, sessions, approvals
+lib/attachments.js    Uploads: Word/Excel to Markdown, video frames, transcripts
+bin/extract_office.py, bin/transcribe.py
 bin/guard.mjs         PreToolUse hook
 bin/notify.mjs        Post a card from a script
 bin/install-git-guard.mjs  Pre-push guard for a repo

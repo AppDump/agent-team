@@ -13,6 +13,7 @@
   const state = {
     projects: [], teams: {}, project: null, channels: [], commands: [], channel: null,
     messages: [], unread: {}, status: {}, openGroups: new Set(),
+    pending: [],   // files attached to the next message
   };
 
   // ---------- small helpers ----------
@@ -87,6 +88,7 @@
     const project = state.projects.find((p) => p.id === projectId);
     const team = state.teams[projectId];
     if (!project || !team) return;
+    if (state.project && state.project.id !== projectId) { state.pending = []; renderPending(); }
     state.project = project;
     state.channels = team.channels;
     state.commands = team.commands || [];
@@ -192,7 +194,7 @@
     const ch = chById(m.agent || state.channel);
     switch (m.role) {
       case "user":
-        return `<div class="msg user ${m.auto ? "auto" : ""}"><div class="body"><div class="bubble md">${md(m.text)}</div><div class="meta-line">${m.auto ? "Approval · " : ""}${timeOf(m.ts)}</div></div></div>`;
+        return `<div class="msg user ${m.auto ? "auto" : ""}"><div class="body"><div class="bubble md">${md(m.text)}</div>${fileLinks(m)}<div class="meta-line">${m.auto ? "Approval · " : ""}${timeOf(m.ts)}</div></div></div>`;
       case "agent": {
         // The "Spoken summary:" line is for the read-aloud hook; show it small and quiet.
         let text = String(m.text || ""), spoken = "";
@@ -270,6 +272,12 @@
       voiceOnStatus(s);
     });
 
+    es.addEventListener("attachment", (e) => {
+      const { attachment } = JSON.parse(e.data);
+      const f = state.pending.find((x) => x.id === attachment.id);
+      if (f) { Object.assign(f, attachment); renderPending(); }
+    });
+
     es.addEventListener("approved", (e) => {
       const { projectId, channel, messageId } = JSON.parse(e.data);
       if (state.project?.id === projectId && state.channel === channel) {
@@ -295,16 +303,25 @@
   // ---------- actions ----------
   async function sendMessage(text) {
     text = text.trim();
+    const files = state.pending.filter((f) => f.id && !f.error);
+    if (state.pending.some((f) => f.progress < 1 && !f.error)) return alertInline("Wait for the upload to finish.");
     if (voice.dictating) { voice.dictating = false; stopListening(); setVoiceUi("paused"); }
-    if (!text || !state.project || !state.channel) return;
+    if ((!text && !files.length) || !state.project || !state.channel) return;
     if ("Notification" in window && Notification.permission === "default") Notification.requestPermission().catch(() => {});
     el.input.value = "";
     autosize();
+    const sentPending = state.pending;
+    state.pending = [];
+    renderPending();
     try {
-      await api(`/projects/${encodeURIComponent(state.project.id)}/channels/${encodeURIComponent(state.channel)}/messages`, { method: "POST", body: { text } });
+      await api(`/projects/${encodeURIComponent(state.project.id)}/channels/${encodeURIComponent(state.channel)}/messages`, {
+        method: "POST", body: { text, attachments: files.map((f) => f.id) },
+      });
     } catch (err) {
       alertInline(err.message);
       el.input.value = text;
+      state.pending = sentPending;
+      renderPending();
     }
   }
 
@@ -370,6 +387,85 @@
   }
 
   el.menu.addEventListener("click", () => el.sidebar.classList.toggle("open"));
+
+  // ---------- attachments ----------
+  const FILE_ICON = { pdf: "📄", word: "📝", excel: "📊", image: "🖼️", video: "🎬", audio: "🎧", text: "📃", other: "📎" };
+  const fmtSize = (n) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
+  function kindOf(name) {
+    const ext = (name.split(".").pop() || "").toLowerCase();
+    if (ext === "pdf") return "pdf";
+    if (["png", "jpg", "jpeg", "gif", "webp", "bmp"].includes(ext)) return "image";
+    if (ext === "docx") return "word";
+    if (["xlsx", "xlsm"].includes(ext)) return "excel";
+    if (["mp4", "mov", "webm", "mkv", "avi", "m4v", "wmv"].includes(ext)) return "video";
+    if (["mp3", "wav", "m4a", "ogg", "flac", "aac", "wma"].includes(ext)) return "audio";
+    if (["txt", "md", "csv", "json", "log"].includes(ext)) return "text";
+    return "other";
+  }
+
+  function fileLinks(m) {
+    if (!m.attachments?.length) return "";
+    return `<div class="msg-files">${m.attachments.map((a) =>
+      `<a href="/api/projects/${encodeURIComponent(state.project.id)}/attachments/${encodeURIComponent(a.id)}" title="Download ${esc(a.name)}">${FILE_ICON[a.kind] || "📎"} ${esc(a.name)}</a>`).join("")}</div>`;
+  }
+
+  function renderPending() {
+    $("pending").innerHTML = state.pending.map((f) => {
+      let meta;
+      if (f.error) meta = `<span class="fmeta err">${esc(f.error)}</span>`;
+      else if (f.progress < 1) meta = `<span class="bar"><i style="width:${Math.round(f.progress * 100)}%"></i></span>`;
+      else if (f.status === "processing") meta = `<span class="fmeta">${["video", "audio", "word", "excel"].includes(f.kind) ? "preparing…" : fmtSize(f.size)}</span>`;
+      else meta = `<span class="fmeta">${esc(f.summary || fmtSize(f.size))}</span>`;
+      return `<span class="file-chip" data-local="${f.local}" title="${esc(f.name)}${f.summary ? " · " + esc(f.summary) : ""}">${FILE_ICON[f.kind] || "📎"} <span class="fname">${esc(f.name)}</span>${meta}<button type="button" class="x" title="Remove" data-remove="${f.local}">×</button></span>`;
+    }).join("");
+    el.send.disabled = state.pending.some((f) => f.progress < 1 && !f.error);
+  }
+
+  let localSeq = 0;
+  function addFiles(fileList) {
+    if (!state.project || !state.channel) return;
+    for (const file of fileList) {
+      const name = file.name && file.name !== "image.png" ? file.name : `screenshot-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.png`;
+      const f = { local: ++localSeq, name, size: file.size, kind: kindOf(name), progress: 0, status: "uploading" };
+      state.pending.push(f);
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", `/api/projects/${encodeURIComponent(state.project.id)}/channels/${encodeURIComponent(state.channel)}/uploads?name=${encodeURIComponent(name)}`);
+      xhr.setRequestHeader("X-Agent-Chat", "1");
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable) { f.progress = Math.min(0.99, e.loaded / e.total); renderPending(); } };
+      xhr.onload = () => {
+        let data = {};
+        try { data = JSON.parse(xhr.responseText); } catch {}
+        if (xhr.status >= 300) { f.error = data.error || "Upload failed"; f.progress = 1; }
+        else Object.assign(f, data, { progress: 1 });
+        renderPending();
+      };
+      xhr.onerror = () => { f.error = "Upload failed"; f.progress = 1; renderPending(); };
+      xhr.send(file);
+    }
+    renderPending();
+  }
+
+  $("attach").addEventListener("click", () => $("file-input").click());
+  $("file-input").addEventListener("change", (e) => { addFiles(e.target.files); e.target.value = ""; });
+  $("pending").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-remove]");
+    if (!b) return;
+    state.pending = state.pending.filter((f) => String(f.local) !== b.dataset.remove);
+    renderPending();
+  });
+  el.input.addEventListener("paste", (e) => {
+    const files = [...(e.clipboardData?.files || [])];
+    if (files.length) { e.preventDefault(); addFiles(files); }
+  });
+  let dragDepth = 0;
+  const main = $("main"), drop = $("drop");
+  main.addEventListener("dragenter", (e) => { if ([...e.dataTransfer.types].includes("Files")) { dragDepth++; drop.hidden = false; } });
+  main.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; drop.hidden = true; } });
+  main.addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes("Files")) e.preventDefault(); });
+  main.addEventListener("drop", (e) => {
+    e.preventDefault(); dragDepth = 0; drop.hidden = true;
+    if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
+  });
 
   // ---------- voice ----------
   // Dictation (🎤) and a hands-free voice mode (🎙 Voice): you talk, it sends when you pause,
