@@ -9,7 +9,7 @@ import { Runner } from "./lib/runner.js";
 import { Attachments, publicView } from "./lib/attachments.js";
 import { Jobs } from "./lib/jobs.js";
 import { checkAction } from "./lib/guard-rules.js";
-import { loadConfig, saveConfig, listChannels, listCommands, LEAD_CHANNEL, HR_ID, hrProject, crewDir, notesFile, validAgentName } from "./lib/projects.js";
+import { loadConfig, saveConfig, listChannels, listCommands, LEAD_CHANNEL, HR_ID, hrProject, crewDir, notesFile, validAgentName, BUILTIN_ROLES } from "./lib/projects.js";
 import { execFileSync } from "node:child_process";
 import { safeName } from "./lib/store.js";
 
@@ -178,6 +178,7 @@ async function api(req, res, url) {
       const project = { id, name, path: dir, ...(addDirs.length ? { addDirs } : {}) };
       const extra = (Array.isArray(body.blocked) ? body.blocked : []).map(String).filter((r) => { try { new RegExp(r); return true; } catch { return false; } });
       if (extra.length) project.guard = { extraBlocked: extra };
+      if (body.noDefaultRoles) project.hiddenRoles = [...BUILTIN_ROLES];
       cfg.projects.push(project);
       saveConfig(configFile, cfg);
       if (body.notes) { fs.mkdirSync(path.dirname(notesFile(project)), { recursive: true }); fs.writeFileSync(notesFile(project), String(body.notes), "utf8"); }
@@ -219,6 +220,25 @@ async function api(req, res, url) {
       fs.writeFileSync(file, md, "utf8");
       broadcast("teams", {});
       return send(res, exists ? 200 : 201, { team: project.id, name, subagent_type: `crew:${name}`, updated: exists });
+    }
+
+    if (parts[1] === "roles") {
+      const project = findProject(body.team);
+      if (!project || project.hr) return send(res, 404, { error: `Unknown team: ${body.team}` });
+      const name = String(body.name || "").trim().toLowerCase();
+      if (!BUILTIN_ROLES.includes(name)) return send(res, 400, { error: `"${name}" is not a built-in role. Valid values: ${BUILTIN_ROLES.join(", ")}.` });
+      const action = String(body.action || "").trim();
+      if (action === "hide") {
+        project.hiddenRoles = [...new Set([...(project.hiddenRoles || []), name])];
+      } else if (action === "show") {
+        project.hiddenRoles = (project.hiddenRoles || []).filter((r) => r !== name);
+        if (!project.hiddenRoles.length) delete project.hiddenRoles;
+      } else {
+        return send(res, 400, { error: 'action must be "hide" or "show".' });
+      }
+      saveConfig(configFile, cfg);
+      broadcast("teams", {});
+      return send(res, 200, { ok: true, hiddenRoles: project.hiddenRoles || [] });
     }
 
     if (parts[1] === "notes") {
