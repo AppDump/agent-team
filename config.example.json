@@ -1,0 +1,15 @@
+{
+  "port": 4317,
+  "claudeCommand": "claude",
+  "permissionMode": "bypassPermissions",
+  "extraArgs": [],
+  "projects": [
+    {
+      "name": "Trinote",
+      "path": "D:\\Development\\trinote2.0",
+      "guard": {
+        "extraBlocked": ["165-227-122-65\\.sslip\\.io"]
+      }
+    }
+  ]
+}
