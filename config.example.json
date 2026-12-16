@@ -1,0 +1,16 @@
+{
+  "port": 4317,
+  "claudeCommand": "claude",
+  "permissionMode": "bypassPermissions",
+  "extraArgs": [],
+  "projects": [
+    {
+      "name": "My Project",
+      "path": "C:\\path\\to\\your\\project",
+      "addDirs": ["C:\\path\\to\\shared\\docs"],
+      "guard": {
+        "extraBlocked": ["staging\\.example\\.com"]
+      }
+    }
+  ]
+}
