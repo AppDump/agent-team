@@ -67,7 +67,7 @@ test("destructive and secret access is stopped", () => {
 });
 
 test("file tools can't touch .env or git hooks", () => {
-  assert.ok(checkAction("Read", { file_path: "D:\\Development\\trinote2.0\\.env" }));
+  assert.ok(checkAction("Read", { file_path: "C:\\path\\to\\project\\.env" }));
   assert.ok(checkAction("Edit", { file_path: "/repo/backend/.env.production" }));
   assert.ok(checkAction("Write", { file_path: "/repo/.git/hooks/pre-push" }));
   assert.equal(checkAction("Read", { file_path: "/repo/.env.example" }), null);
