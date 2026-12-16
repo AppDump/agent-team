@@ -5,11 +5,11 @@
   "extraArgs": [],
   "projects": [
     {
-      "name": "Trinote",
-      "path": "C:\\Work\\TriumphV2\\trinote2.0",
-      "addDirs": ["C:\\Work\\TriumphV2"],
+      "name": "My Project",
+      "path": "C:\\path\\to\\your\\project",
+      "addDirs": ["C:\\path\\to\\shared\\docs"],
       "guard": {
-        "extraBlocked": ["165-227-122-65\\.sslip\\.io"]
+        "extraBlocked": ["staging\\.example\\.com"]
       }
     }
   ]
