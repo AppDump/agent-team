@@ -8,6 +8,8 @@
     stop: $("stop"), reset: $("reset"), working: $("working"), workingText: $("working-text"),
     chips: $("chips"), connDot: $("conn-dot"), connText: $("conn-text"),
     sidebar: $("sidebar"), menu: $("menu"), collapseAll: $("collapse-all"),
+    boardBtn: $("board-btn"), boardDialog: $("board-dialog"), boardBody: $("board-body"),
+    boardTitle: $("board-title"), boardRefresh: $("board-refresh"), boardClose: $("board-close"),
   };
 
   const state = {
@@ -127,6 +129,7 @@
     el.chAvatar.className = ch.kind === "lead" ? "avatar hash" : avatarClass(chId);
     el.chAvatar.textContent = ch.kind === "lead" ? "#" : initials(ch);
     el.input.placeholder = ch.kind === "lead" ? `Message #${project.name.toLowerCase()}…` : `Message ${ch.name} directly…`;
+    el.boardBtn.hidden = Boolean(project.hr || team.missing);   // per-team board; HR has none
     renderChips();
     renderChannels();
     const data = await api(`/projects/${encodeURIComponent(projectId)}/channels/${encodeURIComponent(chId)}/messages`);
@@ -523,6 +526,54 @@
   }
 
   el.menu.addEventListener("click", () => el.sidebar.classList.toggle("open"));
+
+  // ---------- task board (AC-005) ----------
+  // Read-only Kanban of data/<team>/team/board.md, grouped by canonical status. Re-fetches
+  // each time it's opened (and on Refresh); the board changes rarely, so no live stream.
+  function statusClass(status) {
+    return "st-" + String(status).toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  }
+  function renderBoard(data) {
+    const columns = data.columns || {};
+    const names = Object.keys(columns);
+    const total = names.reduce((n, s) => n + columns[s].length, 0);
+    if (!total) {
+      el.boardBody.innerHTML = `<div class="board-empty">No tasks on this board yet.</div>`;
+      return;
+    }
+    el.boardBody.innerHTML = names.map((status) => {
+      const tasks = columns[status];
+      const cards = tasks.map((t) => {
+        const extras = [t.branch && `Branch: ${t.branch}`, t.notes && `Notes: ${t.notes}`, t.delivery && `Delivery: ${t.delivery}`]
+          .filter(Boolean).join("\n");
+        const badge = t.status === "Other" && t.statusText ? t.statusText : t.status;
+        return `<div class="board-card ${statusClass(t.status)}"${extras ? ` title="${esc(extras)}"` : ""}>
+          <div class="bc-top">${t.id ? `<span class="bc-id">${esc(t.id)}</span>` : ""}<span class="bc-badge">${esc(badge)}</span></div>
+          <div class="bc-title">${esc(t.title || "(untitled)")}</div>
+          ${t.owner ? `<div class="bc-owner">${esc(t.owner)}</div>` : ""}
+        </div>`;
+      }).join("");
+      return `<div class="board-col ${statusClass(status)} ${tasks.length ? "" : "empty"}">
+        <div class="board-col-head">${esc(status)}<span class="board-count">${tasks.length}</span></div>
+        <div class="board-col-body">${cards}</div>
+      </div>`;
+    }).join("");
+  }
+  async function openBoard() {
+    if (!state.project || state.project.hr) return;
+    el.boardTitle.textContent = `Task board · ${state.project.name}`;
+    el.boardBody.innerHTML = `<div class="board-empty">Loading…</div>`;
+    if (!el.boardDialog.open) el.boardDialog.showModal();
+    try {
+      const data = await api(`/projects/${encodeURIComponent(state.project.id)}/board`);
+      renderBoard(data);
+    } catch (err) {
+      el.boardBody.innerHTML = `<div class="board-empty">Couldn't load the board: ${esc(err.message)}</div>`;
+    }
+  }
+  el.boardBtn.addEventListener("click", openBoard);
+  el.boardRefresh.addEventListener("click", openBoard);
+  el.boardClose.addEventListener("click", () => el.boardDialog.close());
 
   // ---------- attachments ----------
   const FILE_ICON = { pdf: "📄", word: "📝", excel: "📊", image: "🖼️", video: "🎬", audio: "🎧", text: "📃", other: "📎" };

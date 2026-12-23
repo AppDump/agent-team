@@ -33,6 +33,7 @@
         </div>
         <div class="topbar-actions">
           <button class="btn ghost voice-toggle" id="voice-toggle" title="Voice mode: talk, and hear the replies" hidden>🎙 Voice</button>
+          <button class="btn ghost" id="board-btn" title="See this team's tasks grouped by status" hidden>Board</button>
           <button class="btn ghost" id="reset" title="Start a fresh conversation with this agent">New conversation</button>
           <button class="btn danger" id="stop" hidden>Stop</button>
         </div>
@@ -66,6 +67,17 @@
       </form>
     </main>
   </div>
+
+  <dialog id="board-dialog" class="board-dialog">
+    <div class="board-head">
+      <h2 id="board-title">Task board</h2>
+      <div class="board-head-actions">
+        <button type="button" class="btn ghost" id="board-refresh" title="Reload the board">Refresh</button>
+        <button type="button" class="btn ghost" id="board-close">Close</button>
+      </div>
+    </div>
+    <div class="board" id="board-body"></div>
+  </dialog>
 
   <script src="vendor/marked.umd.js"></script>
   <script src="app.js"></script>
