@@ -88,10 +88,10 @@ Then open http://127.0.0.1:4317. You can also add projects from the **+** button
   "extraArgs": [],
   "projects": [
     {
-      "name": "Trinote",
-      "path": "D:\\Development\\trinote2.0",
+      "name": "My Project",
+      "path": "C:\\path\\to\\your\\project",
       "permissionMode": "bypassPermissions",
-      "guard": { "extraBlocked": ["165-227-122-65\\.sslip\\.io"] }
+      "guard": { "extraBlocked": ["staging\\.example\\.com"] }
     }
   ]
 }
@@ -123,7 +123,7 @@ The member shows **Background: <title> · 4m 12s** with a spinner until the job 
 node "$AGENT_CHAT_NOTIFY" --kind attention --title "JV-031 needs you" --text "Include archived clients? (a) yes (b) no"
 ```
 
-Inside a run, `AGENT_CHAT_NOTIFY`, `AGENT_CHAT_PROJECT` and `AGENT_CHAT_CHANNEL` are set for you. From anywhere else, use `node D:/Development/agent-chat/bin/notify.mjs --project trinote ...`. Kinds: `info`, `good`, `attention`.
+Inside a run, `AGENT_CHAT_NOTIFY`, `AGENT_CHAT_PROJECT` and `AGENT_CHAT_CHANNEL` are set for you. From anywhere else, use `node /path/to/agent-chat/bin/notify.mjs --project <project-id> ...`. Kinds: `info`, `good`, `attention`.
 
 ## Security
 

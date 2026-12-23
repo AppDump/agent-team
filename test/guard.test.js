@@ -75,8 +75,8 @@ test("file tools can't touch .env or git hooks", () => {
 });
 
 test("project-specific patterns", () => {
-  const extra = ["165-227-122-65\\.sslip\\.io"];
-  assert.ok(bash("curl https://165-227-122-65.sslip.io/api/users", extra));
-  assert.ok(checkAction("WebFetch", { url: "https://165-227-122-65.sslip.io/" }, extra));
+  const extra = ["staging\\.example\\.com"];
+  assert.ok(bash("curl https://staging.example.com/api/users", extra));
+  assert.ok(checkAction("WebFetch", { url: "https://staging.example.com/" }, extra));
   assert.equal(bash("curl http://localhost:5000", extra), null);
 });

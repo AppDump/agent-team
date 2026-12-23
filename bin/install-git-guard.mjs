@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Installs Agent Chat's pre-push guard into a repo's .git/hooks (local only, never committed).
-//   node bin/install-git-guard.mjs "D:\Development\trinote2.0"
+//   node bin/install-git-guard.mjs "C:\path\to\your\project"
 // Blocks for everyone: pushing to main/master, force pushes, deleting remote branches.
 // Blocks for agents only (CLAUDECODE=1): pushing anything that isn't feature/*.
 import fs from "node:fs";
