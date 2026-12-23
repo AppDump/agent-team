@@ -9,7 +9,7 @@ import { Runner } from "./lib/runner.js";
 import { Attachments, publicView } from "./lib/attachments.js";
 import { Jobs } from "./lib/jobs.js";
 import { checkAction } from "./lib/guard-rules.js";
-import { loadConfig, saveConfig, listChannels, listCommands, LEAD_CHANNEL, HR_ID, hrProject, crewDir, notesFile, validAgentName, BUILTIN_ROLES, parseMentions } from "./lib/projects.js";
+import { loadConfig, saveConfig, listChannels, listCommands, LEAD_CHANNEL, HR_ID, hrProject, crewDir, notesFile, validAgentName, BUILTIN_ROLES, parseMentions, parseBoard, boardFile } from "./lib/projects.js";
 import { execFileSync } from "node:child_process";
 import { safeName } from "./lib/store.js";
 
@@ -338,6 +338,14 @@ async function api(req, res, url) {
       if (!fs.existsSync(project.path)) return send(res, 200, { channels: [], commands: [], missing: true });
       const channels = listChannels(project).map((c) => ({ ...c, ...runner.status(project.id, c.id), busy: runner.busyCount(project.id, c.id), busyProgress: runner.busyProgress(project.id, c.id), jobs: jobs.list(project.id, c.id).map(jobView) }));
       return send(res, 200, { channels, commands: listCommands(project) });
+    }
+
+    // AC-005: read-only task board for this team (data/<team>/team/board.md). Missing file
+    // or a team without a board (e.g. HR) returns an empty board, never a 500.
+    if (parts[2] === "board" && parts.length === 3 && req.method === "GET") {
+      let md = "";
+      try { md = fs.readFileSync(boardFile(project), "utf8"); } catch {}
+      return send(res, 200, parseBoard(md));
     }
 
     if (parts[2] === "attachments" && parts[3] && req.method === "GET") {

@@ -248,6 +248,32 @@ dialog input { border: 1px solid var(--line); border-radius: 8px; padding: 8px 1
 .muted { color: var(--muted); font-size: 13px; margin: 0; }
 .form-error { color: var(--danger); font-size: 13px; min-height: 1em; margin: 8px 0 0; }
 
+/* ---------- task board (AC-005) ---------- */
+.board-dialog { width: min(1100px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 16px 18px; }
+.board-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.board-head h2 { margin: 0; font-size: 18px; flex: 1; min-width: 0; }
+.board-head-actions { display: flex; gap: 8px; }
+.board { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 6px; }
+.board-empty { color: var(--muted); padding: 24px 4px; }
+.board-col { flex: 0 0 220px; display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; min-height: 80px; }
+.board-col.empty { opacity: .5; }
+.board-col-head { display: flex; align-items: center; gap: 6px; font-weight: 650; font-size: 13px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.board-count { margin-left: auto; color: var(--muted); font-weight: 500; }
+.board-col-body { display: flex; flex-direction: column; gap: 8px; padding: 8px; overflow-y: auto; max-height: calc(100vh - 220px); }
+.board-card { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--muted); border-radius: 8px; padding: 8px 10px; }
+.board-card .bc-top { display: flex; align-items: center; gap: 6px; }
+.board-card .bc-id { font-family: var(--mono); font-size: 12px; font-weight: 650; }
+.board-card .bc-badge { margin-left: auto; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
+.board-card .bc-title { font-size: 13.5px; margin-top: 3px; }
+.board-card .bc-owner { font-size: 12px; color: var(--muted); margin-top: 4px; }
+/* status accents on the card's left edge */
+.board-card.st-done { border-left-color: var(--good); }
+.board-card.st-blocked { border-left-color: var(--danger); }
+.board-card.st-in-dev, .board-card.st-in-qa { border-left-color: var(--info); }
+.board-card.st-ready-for-ninj { border-left-color: var(--attention); }
+.board-col.st-done .board-col-head { color: var(--good); } .board-col.st-blocked .board-col-head { color: var(--danger); }
+@media (max-width: 760px) { .board-dialog { padding: 12px; } .board-col { flex-basis: 180px; } }
+
 /* ---------- small screens ---------- */
 @media (max-width: 760px) {
   .app { grid-template-columns: 1fr; }

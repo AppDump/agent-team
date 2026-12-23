@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isTeamMember, memberTeamLabel, displayMemberName, listChannels, groupCollapseKey, isGroupCollapsed, BUILTIN_ROLES, parseMentions, slugifyName } from "../lib/projects.js";
+import { isTeamMember, memberTeamLabel, displayMemberName, listChannels, groupCollapseKey, isGroupCollapsed, BUILTIN_ROLES, parseMentions, slugifyName, parseBoard, normalizeStatus, BOARD_COLUMNS } from "../lib/projects.js";
 
 const project = { id: "trinote", name: "Trinote", path: "D:/nope" };
 
@@ -198,6 +198,131 @@ test("parseMentions: cleaned is empty when the message is only valid mentions", 
   const r = parseMentions(fanProject, "@ba @qa");
   assert.deepEqual(r.targets, ["ba", "qa"]);
   assert.equal(r.cleaned, "");   // caller falls back to the original text
+});
+
+// ---------- AC-005: task board parser ----------
+
+test("normalizeStatus strips emoji/markdown and maps to canonical", () => {
+  assert.equal(normalizeStatus("✅ Done").status, "Done");
+  assert.equal(normalizeStatus("done").status, "Done");
+  assert.equal(normalizeStatus("In Dev").status, "In Dev");
+  assert.equal(normalizeStatus("in dev").status, "In Dev");
+  assert.equal(normalizeStatus("**Backlog**").status, "Backlog");
+  assert.equal(normalizeStatus("Blocked").status, "Blocked");
+  // Longer prefix wins over "Ready", and trailing noise is tolerated.
+  assert.equal(normalizeStatus("✅ Ready for Ninj — PR #2229").status, "Ready for Ninj");
+  assert.equal(normalizeStatus("Ready").status, "Ready");
+  // "MERGED to main (#2194)" and "In progress — ..." map sensibly.
+  assert.equal(normalizeStatus("✅ MERGED to main (#2194)").status, "Done");
+  assert.equal(normalizeStatus("In progress — builds done").status, "In Dev");
+  // statusText keeps the cleaned original text.
+  assert.equal(normalizeStatus("✅ Done").statusText, "Done");
+});
+
+test("normalizeStatus sends unknown statuses to Other, keeping the text", () => {
+  const r = normalizeStatus("🔎 **For verification**");
+  assert.equal(r.status, "Other");
+  assert.equal(r.statusText, "For verification");
+  assert.equal(normalizeStatus("").status, "Other");
+});
+
+test("parseBoard: agent-chat layout (ID/Title/Status/Owner/Branch/Notes)", () => {
+  const md = `# Sprint board
+
+| ID | Title | Status | Owner | Branch | Notes |
+|---|---|---|---|---|---|
+| AC-003 | Opt out of built-in roles | Backlog | app-developer | — | filed by HR |
+`;
+  const { tasks, columns } = parseBoard(md);
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0].id, "AC-003");
+  assert.equal(tasks[0].title, "Opt out of built-in roles");
+  assert.equal(tasks[0].owner, "app-developer");
+  assert.equal(columns.Backlog.length, 1);
+  assert.equal(columns.Backlog[0].id, "AC-003");
+});
+
+test("parseBoard: trinote layout (ID/Title/Status/Delivery) with emoji statuses", () => {
+  const md = `## Sprint 1
+
+| ID | Title | Status | Delivery |
+|---|---|---|---|
+| JV-042 | L1 block | ✅ Done | Merged (#2194) |
+| JV-041 | L3 check | ✅ Done | PR #2193 open |
+`;
+  const { columns } = parseBoard(md);
+  assert.equal(columns.Done.length, 2);
+  assert.equal(columns.Done[0].id, "JV-042");
+  assert.equal(columns.Done[0].delivery, "Merged (#2194)");
+});
+
+test("parseBoard: columns are keyed in canonical order, each present even if empty", () => {
+  const { columns } = parseBoard("| ID | Title | Status |\n|---|---|---|\n| X-1 | t | Done |\n");
+  assert.deepEqual(Object.keys(columns), BOARD_COLUMNS);
+  assert.equal(columns.Backlog.length, 0);
+  assert.equal(columns.Done.length, 1);
+});
+
+test("parseBoard: multiple tables, plus orphan rows that reuse the last header", () => {
+  const md = `## Sprint 1
+| ID | Title | Status | Delivery |
+|---|---|---|---|
+| A-1 | one | ✅ Done | d1 |
+
+## Sprint 2
+| ID | Title | Status | Delivery |
+|---|---|---|---|
+| A-2 | two | ✅ Done | d2 |
+
+some prose between
+
+| A-3 | three | 🔎 For verification | d3 |
+`;
+  const { tasks, columns } = parseBoard(md);
+  assert.equal(tasks.length, 3, "all three rows parsed, including the orphan");
+  assert.equal(columns.Done.length, 2);
+  assert.equal(columns.Other.length, 1);
+  assert.equal(columns.Other[0].id, "A-3");
+  assert.equal(columns.Other[0].statusText, "For verification");
+});
+
+test("parseBoard: unknown status goes to Other, never dropped", () => {
+  const { tasks, columns } = parseBoard("| ID | Title | Status |\n|---|---|---|\n| Z-9 | thing | Marinating | \n");
+  assert.equal(tasks.length, 1);
+  assert.equal(columns.Other.length, 1);
+  assert.equal(columns.Other[0].statusText, "Marinating");
+});
+
+test("parseBoard: missing Status column puts tasks in Other, still visible", () => {
+  const md = `| ID | Title | Delivery |
+|---|---|---|
+| B-1 | no status column | shipped-ish |
+`;
+  const { tasks, columns } = parseBoard(md);
+  assert.equal(tasks.length, 1);
+  assert.equal(columns.Other.length, 1);
+  assert.equal(columns.Other[0].id, "B-1");
+});
+
+test("parseBoard: empty and near-empty boards don't throw", () => {
+  const empty = parseBoard("");
+  assert.equal(empty.tasks.length, 0);
+  assert.deepEqual(Object.keys(empty.columns), BOARD_COLUMNS);
+  // Header only, no rows.
+  const headerOnly = parseBoard("| ID | Title | Status |\n|---|---|---|\n");
+  assert.equal(headerOnly.tasks.length, 0);
+});
+
+test("parseBoard: anchors on Status column by header name, not position", () => {
+  // Status is the FIRST column here — position-based parsing would mis-read it.
+  const md = `| Status | ID | Title |
+|---|---|---|
+| Blocked | C-1 | reordered columns |
+`;
+  const { columns } = parseBoard(md);
+  assert.equal(columns.Blocked.length, 1);
+  assert.equal(columns.Blocked[0].id, "C-1");
+  assert.equal(columns.Blocked[0].title, "reordered columns");
 });
 
 test("groupCollapseKey is namespaced by project id", () => {
