@@ -136,6 +136,11 @@ code { font-family: var(--mono); font-size: .88em; background: var(--code-bg); p
 .ch-desc { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .topbar-actions { display: flex; gap: 8px; }
 .menu-btn { display: none; }
+/* Chat collapsed (AC-009): hide the conversation, leaving the topbar as a thin bar. */
+.main.chat-collapsed .messages,
+.main.chat-collapsed .working,
+.main.chat-collapsed .voice-bar,
+.main.chat-collapsed .composer { display: none; }
 
 .btn { border: 1px solid transparent; border-radius: 9px; padding: 7px 14px; cursor: pointer; font-weight: 560; }
 .btn.primary { background: var(--accent); color: var(--accent-ink); }
@@ -143,6 +148,7 @@ code { font-family: var(--mono); font-size: .88em; background: var(--code-bg); p
 .btn.ghost { background: transparent; border-color: var(--line); color: var(--text); }
 .btn.ghost:hover { background: var(--code-bg); }
 .btn.danger { background: transparent; border-color: var(--danger); color: var(--danger); }
+.btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .icon-btn { width: 34px; height: 34px; border-radius: 8px; border: 1px solid #ffffff1f; background: var(--sidebar-hover); color: var(--sidebar-text); cursor: pointer; font-size: 18px; line-height: 1; }
 .topbar .icon-btn { background: transparent; border-color: var(--line); color: var(--text); }
 
@@ -271,20 +277,22 @@ dialog input { border: 1px solid var(--line); border-radius: 8px; padding: 8px 1
 /* ---------- task board (AC-005, restyled AC-007) ---------- */
 /* Minimalist Kanban: flat columns with generous spacing, soft flat cards, a
    thin status accent on each card's top edge, muted column headers + count. */
-.board-dialog { width: min(1100px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 18px 20px; }
+/* Full-screen: the board takes over the whole app (sidebar + chat), AC-009. */
+.board-dialog { width: 100vw; max-width: 100vw; height: 100vh; height: 100dvh; max-height: 100dvh; margin: 0; inset: 0; border: 0; border-radius: 0; padding: 20px 24px; background: var(--panel); color: var(--text); display: flex; flex-direction: column; }
+.board-dialog::backdrop { background: var(--bg); }
 .board-head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
 .board-head h2 { margin: 0; font-size: 17px; font-weight: 650; }
 /* team switcher: re-fetches another team's board in place (AC-007) */
 .board-switcher { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 6px 28px 6px 10px; background: var(--surface); color: var(--text); font-weight: 560; max-width: 240px; cursor: pointer; }
 .board-switcher:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .board-head-actions { margin-left: auto; display: flex; gap: 8px; }
-.board { display: flex; gap: 18px; overflow-x: auto; padding-bottom: 6px; }
+.board { flex: 1; min-height: 0; display: flex; gap: 24px; overflow-x: auto; overflow-y: hidden; padding-bottom: 6px; }
 .board-empty { color: var(--muted); padding: 24px 4px; }
-.board-col { flex: 0 0 236px; display: flex; flex-direction: column; gap: 10px; min-height: 80px; }
+.board-col { flex: 0 0 300px; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
 .board-col.empty { opacity: .5; }
 .board-col-head { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .7px; color: var(--muted); padding: 2px 2px 7px; border-bottom: 1px solid var(--line-soft); }
 .board-count { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 650; }
-.board-col-body { display: flex; flex-direction: column; gap: 10px; padding: 2px; overflow-y: auto; max-height: calc(100vh - 220px); }
+.board-col-body { display: flex; flex-direction: column; gap: 12px; padding: 2px; overflow-y: auto; flex: 1; min-height: 0; }
 .board-card { background: var(--panel); border: 1px solid var(--line-soft); border-top: 2px solid var(--muted); border-radius: var(--radius-sm); padding: 10px 12px; box-shadow: var(--shadow-card); }
 .board-card .bc-top { display: flex; align-items: center; gap: 6px; }
 .board-card .bc-id { font-family: var(--mono); font-size: 12px; font-weight: 650; color: var(--muted); }

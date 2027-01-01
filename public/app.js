@@ -8,6 +8,7 @@
     stop: $("stop"), reset: $("reset"), working: $("working"), workingText: $("working-text"),
     chips: $("chips"), connDot: $("conn-dot"), connText: $("conn-text"),
     sidebar: $("sidebar"), menu: $("menu"), collapseAll: $("collapse-all"),
+    main: $("main"), chatToggle: $("chat-toggle"),
     boardBtn: $("board-btn"), boardDialog: $("board-dialog"), boardBody: $("board-body"),
     boardTitle: $("board-title"), boardRefresh: $("board-refresh"), boardClose: $("board-close"),
     boardSwitcher: $("board-switcher"),
@@ -527,6 +528,23 @@
   }
 
   el.menu.addEventListener("click", () => el.sidebar.classList.toggle("open"));
+
+  // Collapse the conversation panel (message stream + composer) to a thin topbar,
+  // so the sidebar can be used without the chat in the way. Persisted like the
+  // sidebar group collapse; default expanded.
+  const chatCollapseKey = "ac.chatCollapsed";
+  const isChatCollapsed = () => store.get(chatCollapseKey) === "1";
+  function applyChatCollapsed() {
+    const collapsed = isChatCollapsed();
+    el.main.classList.toggle("chat-collapsed", collapsed);
+    el.chatToggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    el.chatToggle.textContent = collapsed ? "Show chat" : "Hide chat";
+  }
+  el.chatToggle.addEventListener("click", () => {
+    store.set(chatCollapseKey, isChatCollapsed() ? "0" : "1");
+    applyChatCollapsed();
+  });
+  applyChatCollapsed();
 
   // ---------- task board (AC-005) ----------
   // Read-only Kanban of data/<team>/team/board.md, grouped by canonical status. Re-fetches
