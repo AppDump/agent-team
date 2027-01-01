@@ -8,6 +8,7 @@
       "name": "My Project",
       "path": "C:\\path\\to\\your\\project",
       "addDirs": ["C:\\path\\to\\shared\\docs"],
+      "smartFollowups": false,
       "guard": {
         "extraBlocked": ["staging\\.example\\.com"]
       }

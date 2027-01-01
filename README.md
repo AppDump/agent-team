@@ -102,6 +102,7 @@ Then open http://127.0.0.1:4317. You can also add projects from the **+** button
 | `permissionMode` | `bypassPermissions` (fully independent), `auto`, `acceptEdits`, or `default`. Can be set per project. |
 | `extraArgs` | Extra `claude` flags, e.g. `["--model", "sonnet"]`. |
 | `guard.extraBlocked` | Regex patterns this project's agents must never run without approval (staging URLs, production hosts…). |
+| `smartFollowups` | Per project, default `false`. When `true`, a message you send while that channel is busy is classified by a quick model call: a refinement is queued as before, but an independent task starts a **second, concurrent run** (its own session) alongside the current one. Off means exactly the old behavior (follow-ups queue and run in order). Opt-in because two runs can edit the same repo at once — see below. |
 
 ## Updates never stop the agents
 

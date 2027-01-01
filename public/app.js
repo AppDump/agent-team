@@ -86,7 +86,7 @@
       const data = await api(`/projects/${encodeURIComponent(p.id)}/channels`).catch(() => ({ channels: [], commands: [], missing: true }));
       state.teams[p.id] = data;
       for (const c of data.channels) {
-        state.status[key(p.id, c.id)] = { running: c.running, queued: c.queued, startedAt: c.startedAt };
+        state.status[key(p.id, c.id)] = { running: c.running, queued: c.queued, startedAt: c.startedAt, runningCount: c.runningCount };
         state.busy[key(p.id, c.id)] = c.busy || 0;
         state.busyProgress[key(p.id, c.id)] = c.busyProgress || null;
         state.jobs[key(p.id, c.id)] = c.jobs || [];
@@ -135,7 +135,7 @@
     renderChannels();
     const data = await api(`/projects/${encodeURIComponent(projectId)}/channels/${encodeURIComponent(chId)}/messages`);
     state.messages = data.messages;
-    state.status[key(projectId, chId)] = { running: data.running, queued: data.queued, startedAt: data.startedAt };
+    state.status[key(projectId, chId)] = { running: data.running, queued: data.queued, startedAt: data.startedAt, runningCount: data.runningCount };
     renderMessages(true);
     renderWorking();
     el.input.focus();
@@ -333,7 +333,7 @@
       const secs = st.startedAt ? Math.floor((Date.now() - st.startedAt) / 1000) : 0;
       const t = secs >= 60 ? `${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s` : `${secs}s`;
       el.workingText.innerHTML =
-        `<span class="w-head"><b>${esc(name)} is working</b> · ${t}${st.queued ? ` · ${st.queued} queued` : ""}</span>`
+        `<span class="w-head"><b>${esc(name)} is working</b> · ${t}${st.runningCount > 1 ? ` · ${st.runningCount} tasks running` : ""}${st.queued ? ` · ${st.queued} queued` : ""}</span>`
         + (info ? `<span class="w-now">${esc(info.text)}</span>` : "")
         + (info?.pct != null ? `<span class="w-bar"><i style="width:${info.pct}%"></i></span>` : "")
         + (info?.plan ? `<details class="w-plan" ${state.planOpen ? "open" : ""}><summary>Plan</summary><ul>${info.plan.map((it) =>
@@ -347,7 +347,7 @@
       if (!head) return draw();
       const secs = st.startedAt ? Math.floor((Date.now() - st.startedAt) / 1000) : 0;
       const t = secs >= 60 ? `${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s` : `${secs}s`;
-      head.innerHTML = `<b>${esc(name)} is working</b> · ${t}${st.queued ? ` · ${st.queued} queued` : ""}`;
+      head.innerHTML = `<b>${esc(name)} is working</b> · ${t}${st.runningCount > 1 ? ` · ${st.runningCount} tasks running` : ""}${st.queued ? ` · ${st.queued} queued` : ""}`;
     }, 1000);
   }
   el.working.addEventListener("click", (e) => {
