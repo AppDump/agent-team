@@ -10,6 +10,7 @@
     sidebar: $("sidebar"), menu: $("menu"), collapseAll: $("collapse-all"),
     boardBtn: $("board-btn"), boardDialog: $("board-dialog"), boardBody: $("board-body"),
     boardTitle: $("board-title"), boardRefresh: $("board-refresh"), boardClose: $("board-close"),
+    boardSwitcher: $("board-switcher"),
   };
 
   const state = {
@@ -559,21 +560,35 @@
       </div>`;
     }).join("");
   }
-  async function openBoard() {
+  // Which team's board is shown. Independent of the active chat channel, so the
+  // switcher can browse another team's board without leaving the current chat.
+  let boardProjectId = null;
+  function openBoard() {
     if (!state.project || state.project.hr) return;
-    el.boardTitle.textContent = `Task board · ${state.project.name}`;
-    el.boardBody.innerHTML = `<div class="board-empty">Loading…</div>`;
+    boardProjectId = state.project.id;
+    // Available teams, same set as the sidebar, excluding HR and folders that are missing.
+    const teams = state.projects.filter((p) => !state.teams[p.id]?.missing);
+    el.boardSwitcher.innerHTML = teams.map((p) =>
+      `<option value="${esc(p.id)}"${p.id === boardProjectId ? " selected" : ""}>${esc(p.name)}</option>`).join("");
     if (!el.boardDialog.open) el.boardDialog.showModal();
+    loadBoard();
+  }
+  async function loadBoard() {
+    const project = state.projects.find((p) => p.id === boardProjectId);
+    if (!project) return;
+    el.boardTitle.textContent = "Task board";
+    el.boardBody.innerHTML = `<div class="board-empty">Loading…</div>`;
     try {
-      const data = await api(`/projects/${encodeURIComponent(state.project.id)}/board`);
+      const data = await api(`/projects/${encodeURIComponent(boardProjectId)}/board`);
       renderBoard(data);
     } catch (err) {
       el.boardBody.innerHTML = `<div class="board-empty">Couldn't load the board: ${esc(err.message)}</div>`;
     }
   }
   el.boardBtn.addEventListener("click", openBoard);
-  el.boardRefresh.addEventListener("click", openBoard);
+  el.boardRefresh.addEventListener("click", loadBoard);
   el.boardClose.addEventListener("click", () => el.boardDialog.close());
+  el.boardSwitcher.addEventListener("change", () => { boardProjectId = el.boardSwitcher.value; loadBoard(); });
 
   // ---------- attachments ----------
   const FILE_ICON = { pdf: "📄", word: "📝", excel: "📊", image: "🖼️", video: "🎬", audio: "🎧", text: "📃", other: "📎" };
