@@ -23,7 +23,21 @@ node bin/install-git-guard.mjs "D:\Development\my-repo"
 
 Read-aloud standups: create an empty `voice.on` file in `data/<project>/team/` (Windows).
 
-![Channels: Scrum Master, BA, Developer, QA](docs/screenshot.png)
+![A team channel, with the team's tasks beside it](docs/screenshot.png)
+
+## Chats and boards
+
+The left menu has two places:
+
+- **Chats**: team channels on top, direct messages to agents below. Beside a team's chat, **What the team is doing** lists the task that's running with the agent's to-do list, your follow-ups in order, anything running at the same time, and the board's tasks in progress. The arrows collapse it.
+- **Boards**: one board per project. Drag cards between statuses, switch between **Cards** and **List**, and plan tasks into sprints. Open a card for its notes and branch.
+
+Boards are the Markdown files the agents already keep (`data/<team>/team/board.md`, and `team/boards/<name>.md` for extra ones), so a card moves on your screen as soon as an agent edits the file, and your moves are written straight back. Sprints you add, and who last moved each card, are kept next to the board in `<board>.meta.json`. Headings like `## Sprint 2` in a board count as sprints too.
+
+- **New team channel** (**+** beside Team channels) creates a team, its channel and a board with the same name. The project folder is optional and can be chosen later under **More options, Project folder**.
+- **Add a new agent** in that window introduces an agent. It works straight away from a short starter prompt while HR writes the full one, and it's offered for every team you create after that. The library is in `data/_library/`.
+- **New board** (**+** beside Boards) adds another project to a team you already have.
+- **Board settings** decommissions a board. *Archive* makes it read-only and can be undone. *Delete* is permanent, and deleting a team's last board is the only way to delete the team. Your code folders are never touched.
 
 ## How it works
 
@@ -76,7 +90,7 @@ notepad config.json                    # set your project paths
 .\start.cmd                            # or: npm start
 ```
 
-Then open http://127.0.0.1:4317. You can also add projects from the **+** button in the app.
+Then open http://127.0.0.1:4317. You can also create teams from the **+** beside Team channels in the app.
 
 ### config.json
 
@@ -147,6 +161,8 @@ lib/runner.js         Runs claude -p per channel, parses stream-json, queues, st
 lib/guard-rules.js    What needs approval
 lib/projects.js       Config, channels, team folder, /command expansion
 team/                 The agent team (Claude Code plugin)
+lib/boards.js         Live boards: who moved what, sprints, moves made in the app
+lib/pick-folder.js    Opens the computer's folder window (Browse)
 lib/store.js          JSONL chat history, sessions, approvals
 lib/attachments.js    Uploads: Word/Excel to Markdown, video frames, transcripts
 bin/extract_office.py, bin/transcribe.py
