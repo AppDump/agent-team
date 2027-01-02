@@ -146,7 +146,17 @@
     state.status[key(projectId, chId)] = { running: data.running, queued: data.queued, startedAt: data.startedAt, runningCount: data.runningCount, progress: data.progress };
     renderMessages(true);
     renderWorking();
-    if (state.view === "chats") el.input.focus();
+    if (state.view === "chats" && matchMedia("(hover: hover)").matches) el.input.focus();   // a phone would pop its keyboard up
+  }
+
+  async function refreshMessages() {
+    const { project, channel } = state;
+    if (!project || !chById(channel)) return;
+    const data = await api(`/projects/${encodeURIComponent(project.id)}/channels/${encodeURIComponent(channel)}/messages`);
+    if (state.project.id !== project.id || state.channel !== channel) return;
+    state.messages = data.messages;
+    renderMessages();
+    renderWorking();
   }
 
   // ---------- rendering ----------
@@ -355,7 +365,7 @@
   function connect() {
     const es = new EventSource("/api/events");
     es.onopen = () => {
-      if (el.connDot.classList.contains("bad")) loadProjects(true).catch(() => {});   // catch up after a restart
+      if (el.connDot.classList.contains("bad")) loadProjects(true).then(refreshMessages).catch(() => {});   // catch up after a restart, or a phone waking up
       el.connDot.className = "dot ok"; el.connText.textContent = "Connected"; };
     es.onerror = () => { el.connDot.className = "dot bad"; el.connText.textContent = "Reconnecting…"; };
 
@@ -905,7 +915,7 @@
   });
 
   // Shared with boards.js.
-  window.AC = { $, api, esc, md, store, state, avatar, closeOptions, showView, selectChannel, mainChannel, renderChannels, loadTeamTasks, openBoard() {} };
+  window.AC = { $, api, esc, md, store, state, avatar, closeOptions, showView, selectChannel, mainChannel, renderChannels, renderTasks, loadTeamTasks, openBoard() {} };
   window.addEventListener("DOMContentLoaded", () => {
     showView(store.get("ac.view") === "boards" ? "boards" : "chats");
     connect();

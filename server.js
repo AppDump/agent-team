@@ -97,7 +97,7 @@ function approvalKey(projectId, channel, tool, action) {
 }
 
 // ---------- helpers ----------
-const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".woff2": "font/woff2" };
+const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json" };
 
 function send(res, code, body) {
   res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
@@ -208,9 +208,10 @@ function fanOutMentions(project, chans, fan, files) {
 // and every write must carry the X-Agent-Chat header (which a cross-site form can't add).
 function allowed(req) {
   const host = (req.headers.host || "").split(":")[0];
-  if (!["127.0.0.1", "localhost"].includes(host)) return false;
+  const privateHost = (cfg.allowedHosts || []).includes(host);   // your own private address, see README "On your phone"
+  if (!privateHost && !["127.0.0.1", "localhost"].includes(host)) return false;
   const origin = req.headers.origin;
-  if (origin && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) return false;
+  if (origin && !(privateHost ? origin === `https://${host}` : /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin))) return false;
   if (req.method !== "GET" && req.headers["x-agent-chat"] !== "1") return false;
   return true;
 }
