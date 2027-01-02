@@ -148,6 +148,10 @@ Agent Chat has no login, and its agents run commands on your computer, so **neve
 2. On the computer, run `tailscale serve --bg 4317`. It prints an address like `https://my-laptop.tail1234.ts.net`.
 3. Add that name to `config.json`, `"allowedHosts": ["my-laptop.tail1234.ts.net"]`, and restart Agent Chat.
 
+To have Agent Chat start when you sign in to Windows, put a shortcut to `start.cmd quiet` in the Startup folder (`shell:startup`).
+
+**Getting the latest version.** When `main` has something new, the button at the bottom of the side menu says **New version**. It pulls `main`, checks that the new code loads, and restarts; the page reloads itself. If the new version doesn't load, the current one keeps running. If the folder is on another branch or has unsaved changes, nothing is pulled and it only restarts.
+
 Open the address on the phone and add it to the home screen. The computer has to be on and awake. `tailscale serve reset` turns it off again.
 
 ## Security
@@ -172,6 +176,7 @@ lib/guard-rules.js    What needs approval
 lib/projects.js       Config, channels, team folder, /command expansion
 team/                 The agent team (Claude Code plugin)
 lib/boards.js         Live boards: who moved what, sprints, moves made in the app
+lib/updater.js        Pull main, check it, restart (the Update button)
 lib/pick-folder.js    Opens the computer's folder window (Browse)
 lib/store.js          JSONL chat history, sessions, approvals
 lib/attachments.js    Uploads: Word/Excel to Markdown, video frames, transcripts

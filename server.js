@@ -12,6 +12,7 @@ import { checkAction } from "./lib/guard-rules.js";
 import { loadConfig, saveConfig, listChannels, listCommands, LEAD_CHANNEL, HR_ID, hrProject, crewDir, notesFile, validAgentName, BUILTIN_ROLES, parseMentions, boardFile, boardsOf, isArchived, teamDir, agentCatalogue, setTeamAgents, slugifyName, saveToLibrary, deleteTeamData, teamDataExists, workspaceDir } from "./lib/projects.js";
 import { Boards } from "./lib/boards.js";
 import { pickFolder } from "./lib/pick-folder.js";
+import { Updater, RESTART_CODE } from "./lib/updater.js";
 import { execFileSync } from "node:child_process";
 import { safeName } from "./lib/store.js";
 
@@ -49,6 +50,9 @@ jobs.on("done", (j) => {
   broadcast("message", { projectId: project.id, channel: j.channel, message: wake });
   runner.enqueue(project, j.channel, text);
 });
+
+const updater = new Updater({ appRoot });
+const boot = Date.now();   // pages reload when this changes, so they never run against a newer server
 
 // ---------- live events (Server-Sent Events) ----------
 const clients = new Set();
@@ -222,7 +226,7 @@ async function api(req, res, url) {
 
   if (req.method === "GET" && parts[0] === "events") {
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
-    res.write("retry: 2000\n\n");
+    res.write(`retry: 2000\nevent: hello\ndata: {"boot":${boot}}\n\n`);
     clients.add(res);
     req.on("close", () => clients.delete(res));
     return;
@@ -261,6 +265,15 @@ async function api(req, res, url) {
     const message = store.appendMessage(project.id, channel, msg);
     broadcast("message", { projectId: project.id, channel, message });
     return send(res, 201, { ok: true });
+  }
+
+  if (parts[0] === "update") {
+    if (req.method === "GET") return send(res, 200, await updater.status());
+    if (req.method === "POST") {
+      await updater.update();
+      send(res, 200, { ok: true });
+      return setTimeout(() => process.exit(RESTART_CODE), 300);
+    }
   }
 
   if (req.method === "POST" && parts[0] === "pick-folder") {
@@ -620,10 +633,17 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-// Pick up agent runs (and queued messages) that were going when Agent Chat last stopped.
-runner.resume(findProject, attachments);
+if (process.argv.includes("--check")) process.exit(0);   // everything above loaded: see lib/updater.js
+
+server.on("error", (err) => {
+  if (err.code !== "EADDRINUSE") throw err;
+  console.log(`Agent Chat is already running at http://127.0.0.1:${cfg.port}`);
+  process.exit(0);
+});
 
 server.listen(cfg.port, "127.0.0.1", () => {
+  // Pick up agent runs (and queued messages) that were going when Agent Chat last stopped.
+  runner.resume(findProject, attachments);
   console.log(`Agent Chat running at http://127.0.0.1:${cfg.port}`);
   for (const p of cfg.projects) console.log(`  project: ${p.name || p.id}  ->  ${p.path}${fs.existsSync(p.path) ? "" : "  (folder not found)"}`);
 });

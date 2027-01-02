@@ -400,6 +400,33 @@
   });
   $("add-task").addEventListener("click", showTask);
 
+  // ---------- updates ----------
+  let told = false;
+  async function checkUpdate() {
+    const u = await api("/update").catch(() => null);
+    if (!u) return null;
+    $("update").classList.toggle("new", u.changes.length > 0);
+    $("update").textContent = u.changes.length ? "New version" : "Update";
+    if (u.changes.length && !told) { told = true; toast("A new version of Agent Chat is ready. Choose New version in the menu to get it."); }
+    return u;
+  }
+  const showUpdate = dialogForm($("update-dialog"), async () => { await post("/update"); toast("Restarting. This page reloads by itself in a few seconds."); });
+  $("update").addEventListener("click", async () => {
+    told = true;
+    $("update").disabled = true;
+    const u = await checkUpdate();
+    $("update").disabled = false;
+    if (!u) return toast("Couldn’t reach Agent Chat.");
+    const n = u.changes.length;
+    $("update-title").textContent = n ? "New version" : "You have the latest version";
+    $("update-changes").innerHTML = u.changes.map((c) => `<li>${esc(c)}</li>`).join("");
+    $("update-go").textContent = n ? "Update and restart" : "Restart anyway";
+    $("update-note").textContent = `${u.pullable ? "" : "Someone is working in the Agent Chat folder, so this restarts with the files as they are there now. "}Agents that are working carry on, and your chats are kept.`;
+    showUpdate();
+  });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) checkUpdate(); });
+  window.addEventListener("ac:teams", checkUpdate, { once: true });
+
   // ---------- decommissioning ----------
   let closing = null;
   const how = () => $("close-dialog").querySelector("[name=how]:checked").value;
