@@ -792,10 +792,23 @@
       voice.listening = false;
       // The browser stops listening after a while; keep it going while we're meant to be listening.
       if ((voice.mode && !voice.awaitingReply && !speechSynthesis.speaking) || voice.dictating) {
-        try { rec.start(); voice.listening = true; } catch {}
+        tryStart(rec);
       }
     };
-    try { rec.start(); voice.listening = true; } catch {}
+    tryStart(rec);
+  }
+
+  // Start recognition, surviving Chrome's transient throws. An InvalidStateError means it is
+  // already listening (treat as success); any other failure gets one retry so we never leave
+  // the mic silently dead with no way back.
+  function tryStart(rec, retry = true) {
+    if (!rec || voice.rec !== rec) return;
+    try { rec.start(); voice.listening = true; }
+    catch (err) {
+      if (err && err.name === "InvalidStateError") { voice.listening = true; return; }
+      voice.listening = false;
+      if (retry) setTimeout(() => tryStart(rec, false), 300);
+    }
   }
 
   function stopListening() {
@@ -851,14 +864,19 @@
     if (v) u.voice = v;
     u.rate = 1.05;
     u.onstart = () => setVoiceUi("speaking", text);
-    u.onend = u.onerror = () => { if (!speechSynthesis.pending && !speechSynthesis.speaking) afterSpeaking(); };
+    u.onend = u.onerror = () => maybeResume();
     speechSynthesis.speak(u);
   }
 
-  function afterSpeaking() {
-    if (!voice.mode) return;
+  // The single path back to listening. Idempotent and safe to call from either trigger —
+  // speech finished, or the run's status changed — so whichever happens last resumes the mic.
+  // It re-reads the live status and speech state each time, so a stale or out-of-order status
+  // can no longer strand us in "Working on it…" with a dead mic.
+  function maybeResume() {
+    if (!voice.mode || !voice.awaitingReply) return;
     const st = state.status[key(state.project?.id, state.channel)] || {};
-    if (st.running) { setVoiceUi("thinking"); return; }   // more replies may come
+    if (st.running || st.queued) { setVoiceUi("thinking"); return; }   // run still going; a later event retriggers
+    if (speechSynthesis.speaking || speechSynthesis.pending) return;   // let speech finish; its onend retriggers
     voice.awaitingReply = false;
     el.input.value = ""; autosize();
     setVoiceUi("listening");
@@ -879,10 +897,9 @@
     if (!voice.mode || state.project?.id !== s.projectId || state.channel !== s.channel) return;
     if (s.running) { voice.sawRunning = true; return; }
     // Finished = it ran, and nothing more is queued.
-    if (voice.sawRunning && !s.queued && voice.awaitingReply && !speechSynthesis.speaking && !speechSynthesis.pending) {
-      if (!voice.spoke) speak("Done.");
-      else afterSpeaking();
-    }
+    if (!voice.awaitingReply || !voice.sawRunning || s.queued) return;
+    if (!voice.spoke && !speechSynthesis.speaking && !speechSynthesis.pending) { speak("Done."); return; }
+    maybeResume();
   }
 
   function startVoice() {
@@ -905,7 +922,7 @@
 
   vEl.toggle.addEventListener("click", () => (voice.mode ? endVoice() : startVoice()));
   vEl.end.addEventListener("click", endVoice);
-  vEl.skip.addEventListener("click", () => { speechSynthesis.cancel(); afterSpeaking(); });
+  vEl.skip.addEventListener("click", () => { speechSynthesis.cancel(); setTimeout(maybeResume, 60); });
   vEl.mic.addEventListener("click", () => {
     if (voice.mode) return;
     if (voice.dictating) { voice.dictating = false; stopListening(); setVoiceUi("paused"); el.input.focus(); return; }
