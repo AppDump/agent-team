@@ -720,6 +720,7 @@
     dictating: false,     // 🎤 dictation on?
     rec: null, listening: false, finalText: "", silence: null,
     awaitingReply: false, spoke: false, sawRunning: false,
+    spokenIds: new Set(),   // ids already read aloud, so a re-delivered message isn't spoken twice
   };
   const vEl = {
     toggle: $("voice-toggle"), bar: $("voice-bar"), state: $("voice-state"), live: $("voice-live"),
@@ -849,6 +850,8 @@
   function voiceOnMessage(projectId, channel, m) {
     if (!voice.mode || state.project?.id !== projectId || state.channel !== channel) return;
     if (m.role === "agent" || (m.role === "notice" && m.kind === "attention")) {
+      if (voice.spokenIds.has(m.id)) return;   // the live stream can deliver a message twice; read it once
+      voice.spokenIds.add(m.id);
       voice.spoke = true;
       speak(speakable(m));
     }
@@ -866,6 +869,7 @@
   function startVoice() {
     voice.dictating = false;
     voice.mode = true;
+    voice.spokenIds.clear();
     speechSynthesis.getVoices();
     el.input.value = ""; autosize();
     setVoiceUi("listening");
