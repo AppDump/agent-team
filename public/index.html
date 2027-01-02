@@ -32,6 +32,7 @@
       </div>
       <div class="sidebar-foot">
         <span class="dot" id="conn-dot"></span><span id="conn-text">Connecting…</span>
+        <button type="button" class="update-btn" id="update">Update</button>
       </div>
     </aside>
 
@@ -177,6 +178,16 @@
       <p class="muted">It goes to Backlog. To have the team start on it now, ask in the team channel.</p>
       <p class="form-error" role="alert"></p>
       <div class="dialog-actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Add task</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="update-dialog" aria-labelledby="update-title">
+    <form>
+      <h2 id="update-title"></h2>
+      <ul class="changes" id="update-changes"></ul>
+      <p class="muted" id="update-note"></p>
+      <p class="form-error" role="alert"></p>
+      <div class="dialog-actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" id="update-go"></button></div>
     </form>
   </dialog>
 

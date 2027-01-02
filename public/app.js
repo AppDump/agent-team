@@ -367,6 +367,12 @@
     es.onopen = () => {
       if (el.connDot.classList.contains("bad")) loadProjects(true).then(refreshMessages).catch(() => {});   // catch up after a restart, or a phone waking up
       el.connDot.className = "dot ok"; el.connText.textContent = "Connected"; };
+    let boot = null;
+    es.addEventListener("hello", (e) => {
+      const now = JSON.parse(e.data).boot;
+      if (boot && boot !== now) { try { sessionStorage.setItem("ac.draft", el.input.value); } catch {} location.reload(); }   // restarted: get the new page
+      boot = now;
+    });
     es.onerror = () => { el.connDot.className = "dot bad"; el.connText.textContent = "Reconnecting…"; };
 
     es.addEventListener("message", (e) => {
@@ -944,6 +950,7 @@
   // Shared with boards.js.
   window.AC = { $, api, esc, md, store, state, avatar, closeOptions, showView, selectChannel, mainChannel, renderChannels, renderTasks, loadTeamTasks, openBoard() {} };
   window.addEventListener("DOMContentLoaded", () => {
+    try { el.input.value = sessionStorage.getItem("ac.draft") || ""; sessionStorage.removeItem("ac.draft"); autosize(); } catch {}
     const open = new URLSearchParams(location.search).get("open");   // a notification tapped while the app was closed
     if (open) { store.set("ac.sel", open); store.set("ac.view", "chats"); history.replaceState(null, "", "/"); }
     showView(store.get("ac.view") === "boards" ? "boards" : "chats");
