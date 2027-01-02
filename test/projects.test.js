@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isTeamMember, memberTeamLabel, displayMemberName, listChannels, groupCollapseKey, isGroupCollapsed, BUILTIN_ROLES, parseMentions, slugifyName, parseBoard, normalizeStatus, BOARD_COLUMNS } from "../lib/projects.js";
+import { isTeamMember, memberTeamLabel, displayMemberName, listChannels, BUILTIN_ROLES, parseMentions, slugifyName, parseBoard, normalizeStatus, BOARD_COLUMNS } from "../lib/projects.js";
 
 const project = { id: "trinote", name: "Trinote", path: "D:/nope" };
 
@@ -323,31 +323,4 @@ test("parseBoard: anchors on Status column by header name, not position", () => 
   assert.equal(columns.Blocked.length, 1);
   assert.equal(columns.Blocked[0].id, "C-1");
   assert.equal(columns.Blocked[0].title, "reordered columns");
-});
-
-test("groupCollapseKey is namespaced by project id", () => {
-  assert.equal(groupCollapseKey("trinote"), "ac.collapsed::trinote");
-  assert.equal(groupCollapseKey("hr"), "ac.collapsed::hr");
-});
-
-test("isGroupCollapsed defaults to expanded, collapses only on \"1\"", () => {
-  // Simulate localStorage with a plain map; `read` returns null for unset keys.
-  const storeMap = new Map();
-  const read = (k) => (storeMap.has(k) ? storeMap.get(k) : null);
-
-  // Unset -> expanded (default).
-  assert.equal(isGroupCollapsed(read, "trinote"), false);
-
-  // Exactly "1" -> collapsed.
-  storeMap.set(groupCollapseKey("trinote"), "1");
-  assert.equal(isGroupCollapsed(read, "trinote"), true);
-
-  // Any other stored value -> expanded.
-  storeMap.set(groupCollapseKey("trinote"), "0");
-  assert.equal(isGroupCollapsed(read, "trinote"), false);
-  storeMap.set(groupCollapseKey("trinote"), "true");
-  assert.equal(isGroupCollapsed(read, "trinote"), false);
-
-  // Groups are independent.
-  assert.equal(isGroupCollapsed(read, "hr"), false);
 });

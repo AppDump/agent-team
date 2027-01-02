@@ -4,13 +4,11 @@
   const el = {
     channels: $("channels"),
     messages: $("messages"), input: $("input"), composer: $("composer"), send: $("send"),
-    chName: $("ch-name"), chDesc: $("ch-desc"), chAvatar: $("ch-avatar"),
-    stop: $("stop"), reset: $("reset"), working: $("working"), workingText: $("working-text"),
+    chName: $("ch-name"), chDesc: $("ch-desc"),
+    stop: $("stop"), working: $("working"), workingText: $("working-text"),
     chips: $("chips"), connDot: $("conn-dot"), connText: $("conn-text"),
-    sidebar: $("sidebar"), menu: $("menu"), collapseAll: $("collapse-all"),
-    boardBtn: $("board-btn"), boardDialog: $("board-dialog"), boardBody: $("board-body"),
-    boardTitle: $("board-title"), boardRefresh: $("board-refresh"), boardClose: $("board-close"),
-    boardSwitcher: $("board-switcher"),
+    sidebar: $("sidebar"), main: $("main"), tasks: $("tasks"),
+    boardBtn: $("board-btn"), options: $("options"), optionsPanel: $("options-panel"),
   };
 
   const state = {
@@ -18,6 +16,7 @@
     hr: { id: "hr", name: "HR", hr: true }, channels: [], commands: [], channel: null,
     messages: [], unread: {}, status: {}, busy: {}, busyProgress: {}, jobs: {}, openGroups: new Set(),
     pending: [],   // files attached to the next message
+    boards: [], work: [], teamTasks: [], dmTeam: null, view: "chats",
   };
 
   // ---------- small helpers ----------
@@ -55,90 +54,98 @@
   });
   const md = (s) => marked.parse(String(s ?? ""));
 
-  function initials(ch) {
-    if (!ch) return "?";
-    if (ch.id.startsWith("scrum-master")) return "SM";
-    const n = ch.name || ch.id;
-    return n.length <= 3 ? n.toUpperCase() : n.split(/\s+/).map((w) => w[0]).join("").slice(0, 3).toUpperCase();
-  }
-  function avatarClass(chId, channels = state.channels) {
-    const i = channels.findIndex((c) => c.id === chId);
-    return `avatar c${(i < 0 ? 0 : i) % 6}`;
+  const SHORT = { developer: "DV", ninj: "N", you: "N", "scrum master": "SM", lead: "SM" };
+  const TINT = { SM: 0, BA: 1, DV: 2, QA: 3, HR: "" };
+  // A person's or agent's avatar, from their name. Same name, same color everywhere.
+  function avatar(name, size = "") {
+    const n = String(name || "?").trim(), words = n.split(/[\s-]+/);
+    const short = SHORT[n.toLowerCase()] || (words.length > 1 ? words.map((w) => w[0]).join("").slice(0, 2) : n.slice(0, 2)).toUpperCase();
+    const tint = short === "N" ? "me" : `c${TINT[short] ?? [...n.toLowerCase()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 997, 7) % 6}`;
+    return `<span class="avatar ${tint} ${size}" aria-hidden="true">${esc(short)}</span>`;
   }
   function chById(id) { return state.channels.find((c) => c.id === id); }
   function timeOf(ts) { return new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
 
-  // Real team/crew/project members only (not the lead, Scrum Master one-on-one, or HR).
-  // Mirrors isTeamMember() in lib/projects.js.
-  function isTeamMember(ch) {
-    return ch?.kind === "agent" && (ch.source === "team" || ch.source === "crew" || ch.source === "project");
-  }
-  // "BA" -> "BA (Trinote)" for members; unchanged for the lead/SM/HR. Display-only.
-  function memberName(project, ch) {
-    return isTeamMember(ch) && project?.name ? `${ch.name} (${project.name})` : (ch?.name || "");
-  }
-
   // ---------- loading ----------
   // Each configured project is a team: a team channel (the Scrum Master) plus its members.
   async function loadProjects(keepSelection = false) {
-    state.projects = await api("/projects");
-    for (const p of [state.hr, ...state.projects]) {
-      const data = await api(`/projects/${encodeURIComponent(p.id)}/channels`).catch(() => ({ channels: [], commands: [], missing: true }));
-      state.teams[p.id] = data;
+    [state.projects, state.boards] = await Promise.all([api("/projects"), api("/boards")]);
+    const loaded = await Promise.all([state.hr, ...state.projects].map(async (p) =>
+      [p.id, await api(`/projects/${encodeURIComponent(p.id)}/channels`).catch(() => ({ channels: [], commands: [], missing: true }))]));
+    state.teams = Object.fromEntries(loaded);
+    for (const [id, data] of loaded) {
       for (const c of data.channels) {
-        state.status[key(p.id, c.id)] = { running: c.running, queued: c.queued, startedAt: c.startedAt, runningCount: c.runningCount };
-        state.busy[key(p.id, c.id)] = c.busy || 0;
-        state.busyProgress[key(p.id, c.id)] = c.busyProgress || null;
-        state.jobs[key(p.id, c.id)] = c.jobs || [];
+        state.status[key(id, c.id)] = { running: c.running, queued: c.queued, startedAt: c.startedAt, runningCount: c.runningCount, progress: c.progress };
+        state.busy[key(id, c.id)] = c.busy || 0;
+        state.busyProgress[key(id, c.id)] = c.busyProgress || null;
+        state.jobs[key(id, c.id)] = c.jobs || [];
       }
     }
-    if (keepSelection && state.project) {
-      state.channels = state.teams[state.project.id]?.channels || state.channels;
+    window.dispatchEvent(new Event("ac:teams"));
+    const still = liveProjects().find((p) => p.id === state.project?.id);
+    if (keepSelection && still && state.teams[still.id].channels.some((c) => c.id === state.channel)) {
+      state.project = still;
+      state.channels = state.teams[still.id].channels;
+      renderHeader();
       renderChannels();
+      loadTeamTasks();
       return;
     }
-    if (!state.projects.length) { await selectChannel("hr", "hr"); return; }
     const [savedP, savedC] = (store.get("ac.sel") || "").split("::");
-    const p = [state.hr, ...state.projects].find((x) => x.id === savedP) || state.projects[0];
-    const ch = state.teams[p.id]?.channels.find((c) => c.id === savedC) ? savedC : "scrum-master";
-    await selectChannel(p.id, ch);
+    const p = still || liveProjects().find((x) => x.id === savedP) || state.projects.find((x) => !x.archived) || state.hr;
+    const chans = state.teams[p.id]?.channels || [];
+    await selectChannel(p.id, chans.some((c) => c.id === savedC) ? savedC : mainChannel(p.id));
   }
+  const liveProjects = () => [state.hr, ...state.projects.filter((p) => !p.archived)];
+  // The team channel, or the first member for a team without a Scrum Master.
+  const mainChannel = (pid) => { const c = state.teams[pid]?.channels || []; return (c.find((x) => x.kind === "lead") || c[0])?.id; };
 
   function channelTitle(project, ch) {
-    return ch.kind === "lead" ? `# ${project.name.toLowerCase()}` : memberName(project, ch);
+    return ch.kind === "lead" ? `# ${project.name}` : ch.name;
+  }
+
+  function renderHeader() {
+    const project = state.project, team = state.teams[project.id], ch = chById(state.channel);
+    const names = state.channels.filter((c) => c.kind !== "lead").map((c) => c.name);
+    el.chName.textContent = ch ? channelTitle(project, ch) : `# ${project.name}`;
+    el.chDesc.textContent = team.missing ? `Folder not found: ${project.path}`
+      : ch?.kind === "lead" ? [names.slice(0, -1).join(", "), names.at(-1)].filter(Boolean).join(" and ")
+      : project.hr ? ch?.description || "" : `${project.name} team. ${ch?.description || ""}`;
+    el.chDesc.title = el.chDesc.textContent;
+    el.input.placeholder = ch?.kind === "lead" ? `Message # ${project.name}, or @mention an agent` : `Message ${ch?.name || ""}`;
+    el.boardBtn.hidden = Boolean(project.hr);
   }
 
   async function selectChannel(projectId, chId) {
-    const project = [state.hr, ...state.projects].find((p) => p.id === projectId);
+    const project = liveProjects().find((p) => p.id === projectId);
     const team = state.teams[projectId];
     if (!project || !team) return;
     if (state.project && state.project.id !== projectId) { state.pending = []; renderPending(); }
+    if (voice.mode && (state.channel !== chId || state.project?.id !== projectId)) endVoice();
+    const newTeam = state.project?.id !== projectId;
     state.project = project;
     state.channels = team.channels;
     state.commands = team.commands || [];
-    if (voice.mode && (state.channel !== chId || state.project?.id !== projectId)) endVoice();
     state.channel = chId;
+    if (!project.hr) state.dmTeam = projectId;
     el.sidebar.classList.remove("open");
+    closeOptions();
     store.set("ac.sel", `${projectId}::${chId}`);
     state.unread[key(projectId, chId)] = 0;
-    const ch = chById(chId);
-    if (!ch) { renderChannels(); return; }
-    el.chName.textContent = channelTitle(project, ch);
-    el.chDesc.textContent = ch.kind === "lead"
-      ? (team.missing ? `Folder not found: ${project.path}` : "Team channel. Drop tasks here; the Scrum Master coordinates BA, Developer and QA.")
-      : ch.description || "";
-    el.chAvatar.className = ch.kind === "lead" ? "avatar hash" : avatarClass(chId);
-    el.chAvatar.textContent = ch.kind === "lead" ? "#" : initials(ch);
-    el.input.placeholder = ch.kind === "lead" ? `Message #${project.name.toLowerCase()}…` : `Message ${ch.name} directly…`;
-    el.boardBtn.hidden = Boolean(project.hr || team.missing);   // per-team board; HR has none
+    renderHeader();
     renderChips();
     renderChannels();
+    if (newTeam) { state.teamTasks = []; state.work = []; loadTeamTasks(); }
+    renderTasks();
+    loadWork();
+    if (!chById(chId)) { state.messages = []; renderMessages(true); renderWorking(); return; }
     const data = await api(`/projects/${encodeURIComponent(projectId)}/channels/${encodeURIComponent(chId)}/messages`);
+    if (state.project.id !== projectId || state.channel !== chId) return;   // another chat was opened meanwhile
     state.messages = data.messages;
-    state.status[key(projectId, chId)] = { running: data.running, queued: data.queued, startedAt: data.startedAt, runningCount: data.runningCount };
+    state.status[key(projectId, chId)] = { running: data.running, queued: data.queued, startedAt: data.startedAt, runningCount: data.runningCount, progress: data.progress };
     renderMessages(true);
     renderWorking();
-    el.input.focus();
+    if (state.view === "chats") el.input.focus();
   }
 
   // ---------- rendering ----------
@@ -159,72 +166,44 @@
       : secs >= 60 ? `${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s` : `${secs}s`;
   };
 
-  // Sidebar collapse: each project group (its lead/group chat + members, and the
-  // Company/HR group) can be collapsed independently. State is persisted in
-  // localStorage keyed by project id; default is expanded. Mirrors the pure
-  // helpers in lib/projects.js (isGroupCollapsed/groupCollapseKey).
-  const collapseKey = (pid) => `ac.collapsed::${pid}`;
-  const isCollapsed = (pid) => store.get(collapseKey(pid)) === "1";
-  const allGroupIds = () => [state.hr, ...state.projects].map((p) => p.id);
-  function setCollapsed(pid, collapsed) {
-    store.set(collapseKey(pid), collapsed ? "1" : "0");
-    renderChannels();
+  // What a member is doing right now: its own chat, work handed over by the Scrum Master,
+  // a background job, or (for the Scrum Master) running the team channel.
+  function activityOf(p, c) {
+    const k = key(p.id, c.id), st = state.status[k] || {}, bg = state.jobs[k] || [];
+    if (st.running) return progressInfo(st.progress)?.text || "Working";
+    if (state.busy[k]) return progressInfo(state.busyProgress[k])?.text || "On a task from the Scrum Master";
+    if (bg.length) return `In the background: ${bg[0].title}, ${since(bg[0].startedAt)}`;
+    if (c.id === "scrum-master-direct" && state.status[key(p.id, "scrum-master")]?.running) return `Working in # ${p.name}`;
+    return "";
   }
-  // Collapse all when any group is open; otherwise expand all.
-  function toggleAll() {
-    const collapse = allGroupIds().some((id) => !isCollapsed(id));
-    for (const id of allGroupIds()) store.set(collapseKey(id), collapse ? "1" : "0");
-    renderChannels();
-  }
-  if (el.collapseAll) el.collapseAll.addEventListener("click", toggleAll);
 
   function renderChannels() {
-    // "Collapse all" when something is open, else "Expand all".
-    if (el.collapseAll) el.collapseAll.textContent =
-      allGroupIds().some((id) => !isCollapsed(id)) ? "Collapse all" : "Expand all";
-    el.channels.innerHTML = [state.hr, ...state.projects].map((p) => {
-      const chans = state.teams[p.id]?.channels || [];
-      const teamRunning = state.status[key(p.id, "scrum-master")]?.running;
-      // What a member is doing right now: its own chat, work handed over by the Scrum Master,
-      // or (for the Scrum Master) running the team channel.
-      const activity = (c) => {
-        const st = state.status[key(p.id, c.id)] || {};
-        if (st.running) return progressInfo(st.progress) || { text: "Working…", pct: null };
-        if (state.busy[key(p.id, c.id)]) return progressInfo(state.busyProgress[key(p.id, c.id)]) || { text: "On a task from the Scrum Master", pct: null };
-        const bg = state.jobs[key(p.id, c.id)] || [];
-        if (bg.length) return { text: `Background: ${bg[0].title} · ${since(bg[0].startedAt)}${bg.length > 1 ? ` (+${bg.length - 1})` : ""}`, pct: null };
-        if (c.id === "scrum-master-direct" && teamRunning) return { text: `Working in #${p.name.toLowerCase()}`, pct: null };
-        return null;
-      };
-      const item = (c) => {
-        const unread = state.unread[key(p.id, c.id)] || 0;
-        const active = state.project?.id === p.id && c.id === state.channel;
-        const lead = c.kind === "lead";
-        const doing = activity(c);
-        const sub = doing ? doing.text : (lead ? "Team channel" : "Direct");
-        return `<button class="channel ${active ? "active" : ""} ${doing ? "busy" : ""}" data-p="${esc(p.id)}" data-ch="${esc(c.id)}" title="${esc(sub)}">
-          <span class="${lead ? "avatar hash" : avatarClass(c.id, chans)}">${lead ? "#" : esc(initials(c))}</span>
-          <span class="channel-text"><span class="channel-name">${esc(lead ? p.name.toLowerCase() : memberName(p, c))}${doing ? `<span class="spinner" aria-label="working"></span>` : ""}</span><span class="channel-sub">${esc(sub)}</span>${doing?.pct != null ? `<span class="row-bar"><i style="width:${doing.pct}%"></i></span>` : ""}</span>
-          ${unread ? `<span class="badge">${unread}</span>` : ""}
-        </button>`;
-      };
-      const collapsed = isCollapsed(p.id);
-      // Clickable heading = the group's collapse toggle (a real <button>, so it's
-      // keyboard-focusable; Enter/Space activate it natively). aria-expanded and a
-      // rotating caret communicate the open/closed state.
-      const heading = (label) =>
-        `<button type="button" class="team-label group-toggle" data-group-toggle="${esc(p.id)}" aria-expanded="${collapsed ? "false" : "true"}">`
-        + `<span class="caret" aria-hidden="true"></span><span class="group-name">${label}</span></button>`;
-      if (p.hr) {
-        return heading("Company")
-          + (collapsed ? "" : chans.map(item).join(""));
-      }
-      const lead = chans.filter((c) => c.kind === "lead");
-      const members = chans.filter((c) => c.kind !== "lead");
-      return heading(`${esc(p.name)} team`)
-        + (collapsed ? "" : lead.map(item).join("")
-            + (members.length ? `<div class="team-label members">Members</div>${members.map(item).join("")}` : ""));
-    }).join("");
+    const unreadOf = (pid, cid) => state.unread[key(pid, cid)] || 0;
+    const row = (p, c, label, icon) => {
+      const unread = unreadOf(p.id, c?.id), doing = c ? activityOf(p, c) : "";
+      const active = state.project?.id === p.id && c?.id === state.channel;
+      const missing = state.teams[p.id]?.missing;
+      return `<button type="button" class="channel ${active ? "active" : ""} ${unread ? "unread" : ""}" ${active ? 'aria-current="true"' : ""} data-p="${esc(p.id)}" data-ch="${esc(c?.id || "")}">
+        ${icon}<span class="channel-text"><span class="channel-name">${esc(label)}</span>${missing ? `<span class="channel-sub warn">Folder not found</span>` : doing ? `<span class="channel-sub" title="${esc(doing)}">${esc(doing)}</span>` : ""}</span>
+        ${doing ? `<span class="pulse" role="img" aria-label="Working"></span>` : ""}${unread ? `<span class="badge">${unread}</span>` : ""}
+      </button>`;
+    };
+    const teams = state.projects.filter((p) => !p.archived);
+    const dm = teams.find((p) => p.id === state.dmTeam) || teams[0];
+    const members = (p) => (state.teams[p.id]?.channels || []).filter((c) => c.kind !== "lead");
+    const dmUnread = (p) => members(p).reduce((n, c) => n + unreadOf(p.id, c.id), 0);
+    const hr = state.teams.hr?.channels[0];
+    const top = el.channels.scrollTop, focused = document.activeElement?.closest?.("#channels [data-ch]")?.dataset;
+    el.channels.innerHTML =
+      `<div class="group">Team channels<button type="button" class="plus" data-new-team aria-label="New team channel" title="New team channel">+</button></div>`
+      + teams.map((p) => { const c = state.teams[p.id]?.channels.find((x) => x.id === mainChannel(p.id)); return row(p, c, p.name, `<span class="hash" aria-hidden="true">#</span>`); }).join("")
+      + `<div class="group">Direct messages${teams.length > 1 ? `<select id="dm-team" aria-label="Show agents from team">${teams.map((p) =>
+          `<option value="${esc(p.id)}" ${p === dm ? "selected" : ""}>${esc(p.name)}${p !== dm && dmUnread(p) ? ` (${dmUnread(p)} new)` : ""}</option>`).join("")}</select>` : ""}</div>`
+      + (dm ? members(dm).map((c) => row(dm, c, c.name, avatar(c.name))).join("") : "")
+      + (hr ? row(state.hr, hr, "HR", avatar("HR")) : "");
+    el.channels.scrollTop = top;
+    if (focused) [...el.channels.querySelectorAll("[data-ch]")].find((b) => b.dataset.p === focused.p && b.dataset.ch === focused.ch)?.focus({ preventScroll: true });
+    $("chats-dot").hidden = state.view === "chats" || !Object.values(state.unread).some(Boolean);
   }
 
   function renderChips() {
@@ -244,14 +223,18 @@
 
   function renderMessages(forceBottom = false) {
     const stick = forceBottom || nearBottom();
+    if (!chById(state.channel)) {
+      el.messages.innerHTML = `<div class="empty"><h3>This team’s folder can’t be found</h3><p>It may have been moved or renamed. Choose its new place under More options, Project folder.</p></div>`;
+      return;
+    }
     const ch = chById(state.channel);
     if (!state.messages.length) {
       el.messages.innerHTML = `<div class="empty"><h3>${esc(ch ? channelTitle(state.project, ch) : "")}</h3><p>${
         state.channel === "scrum-master"
-          ? "This is the team channel. Drop a task here, or type <code>/standup</code> to start the daily standup. The Scrum Master hands work to the BA, Developer and QA."
+          ? "Drop a task here, or type <code>/standup</code> to start the daily standup. The Scrum Master hands the work to the team."
           : state.project?.hr
             ? "Ask HR to hire an agent for a team (e.g. <i>“hire a UX designer for Trinote”</i>) or to set up a new team for a project folder."
-            : `Talk to ${esc(ch?.name)} directly. It works in this project's folder and remembers this conversation.`
+            : `Talk to ${esc(ch?.name)} directly. It works in the project’s folder and remembers this conversation.`
       }</p></div>`;
       return;
     }
@@ -284,13 +267,13 @@
     const ch = chById(m.agent || state.channel);
     switch (m.role) {
       case "user":
-        return `<div class="msg user ${m.auto ? "auto" : ""}"><div class="body"><div class="bubble md">${md(m.text)}</div>${fileLinks(m)}<div class="meta-line">${m.auto ? `${esc(m.label || "Approval")} · ` : ""}${timeOf(m.ts)}</div></div></div>`;
+        return `<div class="msg user ${m.auto ? "auto" : ""}">${avatar("Ninj", "big")}<div class="body"><div class="who">Ninj<time>${m.auto ? `${esc(m.label || "Approval")}, ` : ""}${timeOf(m.ts)}</time></div><div class="md">${md(m.text)}</div>${fileLinks(m)}</div></div>`;
       case "agent": {
         // The "Spoken summary:" line is for the read-aloud hook; show it small and quiet.
         let text = String(m.text || ""), spoken = "";
         const sm = text.match(/\n?\**Spoken summary:?\**:?\s*([^\n]+)\s*$/i);
         if (sm) { spoken = sm[1]; text = text.slice(0, sm.index); }
-        return `<div class="msg agent"><span class="${avatarClass(ch?.id)}">${esc(initials(ch))}</span><div class="body"><div class="who">${esc(ch ? memberName(state.project, ch) : m.agent)}<time>${timeOf(m.ts)}</time></div><div class="md">${md(text)}</div>${spoken ? `<div class="spoken">🔊 ${esc(spoken)}</div>` : ""}</div></div>`;
+        return `<div class="msg agent">${avatar(ch?.name || m.agent, "big")}<div class="body"><div class="who">${esc(ch ? ch.name : m.agent)}<time>${timeOf(m.ts)}</time></div><div class="md">${md(text)}</div>${spoken ? `<div class="spoken">🔊 ${esc(spoken)}</div>` : ""}</div></div>`;
       }
       case "notice": {
         const icon = { good: "✓", attention: "!", info: "i" }[m.kind] || "i";
@@ -302,6 +285,8 @@
         }
         return `<div class="notice ${esc(m.kind)}" data-id="${esc(m.id)}"><div class="n-title">${icon} ${esc(m.title)}<span class="n-from">${esc(m.from || "")} · ${timeOf(m.ts)}</span></div><div class="md">${md(m.text)}</div>${actions}</div>`;
       }
+      case "move":
+        return `<div class="move"><span>${esc(m.by)} ${m.added ? "added" : "moved"} <b title="${esc(m.title)}">${esc(m.taskId || m.title)}</b> ${m.added ? "in" : "to"} <b>${esc(m.status)}</b></span><button type="button" class="text-link" data-board="${esc(m.board)}">View board</button></div>`;
       case "meta":
         return m.text ? `<div class="meta">${esc(m.text)}</div>` : "";
       default:
@@ -313,7 +298,6 @@
   function renderWorking() {
     const st = state.status[key(state.project?.id, state.channel)] || {};
     el.stop.hidden = !st.running;
-    el.reset.disabled = Boolean(st.running);
     clearInterval(workingTimer);
     const bg = state.jobs[key(state.project?.id, state.channel)] || [];
     const jobsHtml = () => bg.map((j) =>
@@ -328,7 +312,7 @@
     }
     const info = progressInfo(st.progress);
     const chNow = chById(state.channel);
-    const name = chNow?.kind === "lead" ? "The team" : (chNow ? memberName(state.project, chNow) : null) || "Agent";
+    const name = chNow?.kind === "lead" ? "The team" : chNow?.name || "Agent";
     const draw = () => {
       const secs = st.startedAt ? Math.floor((Date.now() - st.startedAt) / 1000) : 0;
       const t = secs >= 60 ? `${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s` : `${secs}s`;
@@ -358,17 +342,12 @@
   setInterval(() => { if (Object.values(state.jobs).some((l) => l?.length)) renderChannels(); }, 5000);
   el.working.addEventListener("toggle", (e) => { if (e.target.matches?.(".w-plan")) state.planOpen = e.target.open; }, true);
 
-  function renderEmptyProject() {
-    el.channels.innerHTML = "";
-    el.chName.textContent = "No team yet";
-    el.chDesc.textContent = "";
-    el.messages.innerHTML = `<div class="empty"><h3>No team set up</h3><p>Add a project to <code>config.json</code> and restart Agent Chat.</p></div>`;
-  }
-
   // ---------- live updates ----------
   function connect() {
     const es = new EventSource("/api/events");
-    es.onopen = () => { el.connDot.className = "dot ok"; el.connText.textContent = "Connected"; };
+    es.onopen = () => {
+      if (el.connDot.classList.contains("bad")) loadProjects(true).catch(() => {});   // catch up after a restart
+      el.connDot.className = "dot ok"; el.connText.textContent = "Connected"; };
     es.onerror = () => { el.connDot.className = "dot bad"; el.connText.textContent = "Reconnecting…"; };
 
     es.addEventListener("message", (e) => {
@@ -377,7 +356,7 @@
       if (here) {
         if (!state.messages.some((m) => m.id === message.id)) state.messages.push(message);
         renderMessages();
-      } else if (message.role !== "activity" && message.role !== "meta") {
+      } else if (!["activity", "meta", "move"].includes(message.role)) {
         const k = key(projectId, channel);
         state.unread[k] = (state.unread[k] || 0) + 1;
         renderChannels();
@@ -390,8 +369,15 @@
       const s = JSON.parse(e.data);
       state.status[key(s.projectId, s.channel)] = s;
       renderChannels();
+      if (state.project?.id === s.projectId) loadWork();
       if (state.project?.id === s.projectId && state.channel === s.channel) { renderWorking(); renderMessages(); }
       voiceOnStatus(s);
+    });
+
+    es.addEventListener("board", (e) => {
+      const b = JSON.parse(e.data);
+      if (b.projectId === state.project?.id) loadTeamTasks();
+      window.dispatchEvent(new CustomEvent("ac:board", { detail: b }));
     });
 
     es.addEventListener("teams", () => { loadProjects(true).catch(() => {}); });
@@ -400,6 +386,7 @@
       const j = JSON.parse(e.data);
       state.jobs[key(j.projectId, j.channel)] = j.jobs;
       renderChannels();
+      if (state.project?.id === j.projectId) renderTasks();
       if (state.project?.id === j.projectId && state.channel === j.channel) renderWorking();
     });
 
@@ -408,6 +395,7 @@
       state.busy[key(b.projectId, b.agent)] = b.count;
       state.busyProgress[key(b.projectId, b.agent)] = b.count ? b.progress : null;
       renderChannels();
+      if (state.project?.id === b.projectId) renderTasks();
     });
 
     es.addEventListener("attachment", (e) => {
@@ -432,10 +420,10 @@
     if (!important) return;
     const project = state.projects.find((p) => p.id === projectId);
     const ch = state.teams[projectId]?.channels.find((c) => c.id === channel);
-    const who = m.role === "notice" ? m.title : (ch?.kind === "lead" ? `#${(project?.name || "").toLowerCase()}` : ch?.name || channel);
+    const who = m.role === "notice" ? m.title : (ch?.kind === "lead" ? `# ${project?.name || ""}` : ch?.name || channel);
     const text = String(m.text || "").replace(/[`*#>_]/g, "").slice(0, 160);
     const n = new Notification(`${who}${project ? ` · ${project.name}` : ""}`, { body: text, tag: m.id });
-    n.onclick = () => { window.focus(); selectChannel(projectId, channel); n.close(); };
+    n.onclick = () => { window.focus(); showView("chats"); selectChannel(projectId, channel); n.close(); };
   }
 
   // ---------- actions ----------
@@ -489,10 +477,11 @@
   });
 
   el.channels.addEventListener("click", (e) => {
-    const toggle = e.target.closest("[data-group-toggle]");
-    if (toggle) { setCollapsed(toggle.dataset.groupToggle, !isCollapsed(toggle.dataset.groupToggle)); return; }
     const b = e.target.closest(".channel");
     if (b) selectChannel(b.dataset.p, b.dataset.ch);
+  });
+  el.channels.addEventListener("change", (e) => {
+    if (e.target.id === "dm-team") { state.dmTeam = e.target.value; renderChannels(); $("dm-team").focus(); }
   });
 
 
@@ -502,6 +491,8 @@
   }, true);
 
   el.messages.addEventListener("click", async (e) => {
+    const open = e.target.closest("[data-board]");
+    if (open) return AC.openBoard(state.project.id, open.dataset.board);
     const b = e.target.closest("[data-approve]");
     if (!b) return;
     b.disabled = true;
@@ -513,82 +504,132 @@
   el.stop.addEventListener("click", () =>
     api(`/projects/${encodeURIComponent(state.project.id)}/channels/${encodeURIComponent(state.channel)}/stop`, { method: "POST" }).catch((e) => alertInline(e.message)));
 
-  el.reset.addEventListener("click", () => {
-    if (!confirmReset()) return;
-    api(`/projects/${encodeURIComponent(state.project.id)}/channels/${encodeURIComponent(state.channel)}/reset`, { method: "POST" }).catch((e) => alertInline(e.message));
+  // ---------- views ----------
+  function showView(view) {
+    state.view = view;
+    store.set("ac.view", view);
+    for (const b of document.querySelectorAll("[data-view]")) b.dataset.view === view ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
+    $("side-chats").hidden = el.main.hidden = view !== "chats";
+    $("side-boards").hidden = $("board-view").hidden = view !== "boards";
+    renderTasks();
+    renderChannels();
+    window.dispatchEvent(new Event("ac:view"));
+  }
+  document.querySelector(".rail").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-view]");
+    if (!b) return;
+    if (matchMedia("(max-width: 860px)").matches) el.sidebar.classList.toggle("open", state.view !== b.dataset.view || !el.sidebar.classList.contains("open"));
+    showView(b.dataset.view);
   });
-  function confirmReset() {
-    // A real confirm() would block the page; a second click within 4s confirms instead.
-    if (el.reset.dataset.armed) { delete el.reset.dataset.armed; el.reset.textContent = "New conversation"; return true; }
-    el.reset.dataset.armed = "1";
-    el.reset.textContent = "Click again to confirm";
-    setTimeout(() => { delete el.reset.dataset.armed; el.reset.textContent = "New conversation"; }, 4000);
-    return false;
+  for (const b of document.querySelectorAll("[data-menu]")) b.addEventListener("click", () => el.sidebar.classList.toggle("open"));
+  el.boardBtn.addEventListener("click", () => AC.openBoard(state.project.id));
+
+  const themeLabel = () => { $("theme-label").textContent = document.documentElement.dataset.theme === "dark" ? "Light" : "Dark"; };
+  $("theme").addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    store.set("ac.theme", next);
+    themeLabel();
+  });
+  themeLabel();
+
+  function closeOptions() { el.optionsPanel.hidden = true; el.options.setAttribute("aria-expanded", "false"); }
+
+  // ---------- what the team is doing ----------
+  // "One after another" is the team channel's own queue: the running message with the agent's
+  // to-do list, then the follow-ups. Everything else that's running is "At the same time".
+  const titleOf = (text) => {
+    const t = String(text || "").split("\n").map((l) => l.replace(/^[#>*\-\s]+|[*`_]/g, "").trim()).find(Boolean) || "Task";
+    return t.startsWith("/standup") ? (t.includes("auto") ? "Run today’s plan" : "Daily standup") : t.length > 110 ? t.slice(0, 109) + "…" : t;
+  };
+  let workTimer = null;
+  function loadWork() {
+    clearTimeout(workTimer);
+    workTimer = setTimeout(async () => {
+      const project = state.project;
+      if (!project || project.hr) return;
+      const work = await api(`/projects/${encodeURIComponent(project.id)}/work`).catch(() => null);
+      if (work && state.project === project) { state.work = work; renderTasks(); }
+    }, 250);
+  }
+  async function loadTeamTasks() {
+    const project = state.project;
+    if (!project || project.hr) return;
+    const mine = state.boards.filter((b) => b.projectId === project.id && !b.archived);
+    const all = await Promise.all(mine.map((b) => api(`/boards/${encodeURIComponent(b.projectId)}/${encodeURIComponent(b.id)}`).catch(() => null)));
+    if (state.project?.id !== project.id) return;
+    state.teamTasks = all.filter(Boolean).flatMap((b) => b.tasks);
+    renderTasks();
   }
 
-  el.menu.addEventListener("click", () => el.sidebar.classList.toggle("open"));
+  const tick = (s) => `<span class="tick ${s}" role="img" aria-label="${{ on: "Done", doing: "In progress" }[s] || "To do"}"></span>`;
+  const step = (text, s, who = "") => `<li class="${s === "on" ? "ticked" : s === "doing" ? "now" : ""}">${tick(s)}<span>${esc(text)}</span>${who ? `<small>${esc(who)}</small>` : ""}</li>`;
+  const DONE_STEPS = { Refining: 0, Ready: 1, "In Dev": 1, "In QA": 2, "Ready for Ninj": 3, Blocked: 0 };
+  function boardTask(t) {
+    const n = DONE_STEPS[t.status], moving = ["Refining", "In Dev", "In QA"].includes(t.status);
+    const steps = [["Write the story", "BA"], ["Build it", "Developer"], ["Test it", "QA"], ["Review it", "You"]];
+    return `<details class="work" data-task="${esc(t.id || t.title)}" ${state.openTasks?.has(t.id || t.title) ? "open" : ""}><summary><span class="work-top"><span>${esc(t.id)}</span><span>${esc(t.status === "Ready for Ninj" ? "Waiting for you" : t.status)}</span></span><b>${esc(t.title)}</b></summary>${
+      t.status === "Blocked" ? `<ul class="steps"><li><span class="muted">${esc(t.notes || t.delivery || "See the board for what it’s waiting on.")}</span></li></ul>`
+        : `<ol class="steps">${steps.map(([s, who], i) => step(s, i < n ? "on" : i === n && moving ? "doing" : "", who)).join("")}</ol>`}</details>`;
+  }
 
-  // ---------- task board (AC-005) ----------
-  // Read-only Kanban of data/<team>/team/board.md, grouped by canonical status. Re-fetches
-  // each time it's opened (and on Refresh); the board changes rarely, so no live stream.
-  function statusClass(status) {
-    return "st-" + String(status).toLowerCase().replace(/[^a-z0-9]+/g, "-");
-  }
-  function renderBoard(data) {
-    const columns = data.columns || {};
-    const names = Object.keys(columns);
-    const total = names.reduce((n, s) => n + columns[s].length, 0);
-    if (!total) {
-      el.boardBody.innerHTML = `<div class="board-empty">No tasks on this board yet.</div>`;
-      return;
+  function renderTasks() {
+    const box = el.tasks, project = state.project;
+    box.hidden = state.view !== "chats" || !project || Boolean(project.hr);
+    if (box.hidden) return;
+    const main = state.work.find((w) => w.channel === mainChannel(project.id)) || { queue: [], parallel: [], done: [] };
+    const live = (w, r) => (w.current === r ? state.status[key(project.id, w.channel)]?.progress : null) || r.progress;
+    const nameOf = (id) => state.channels.find((c) => c.id === id)?.name || id;
+
+    const line = [];
+    for (const t of main.done) line.push(`<article class="work"><ul class="steps" style="margin:0">${step(titleOf(t), "on")}</ul></article>`);
+    if (main.current) {
+      const p = live(main, main.current), plan = p?.plan || [];
+      const done = plan.filter((x) => x.status === "completed").length;
+      line.push(`<article class="work"><div class="work-top"><span>Now</span><span>${plan.length ? `${done} of ${plan.length} done` : since(main.current.startedAt)}</span></div><h4>${esc(titleOf(main.current.text))}</h4><ol class="steps">${
+        plan.length ? plan.map((x) => step(x.status === "in_progress" ? x.active : x.text, { completed: "on", in_progress: "doing" }[x.status] || "")).join("") : step(p?.current || "Starting", "doing")}</ol></article>`);
     }
-    el.boardBody.innerHTML = names.map((status) => {
-      const tasks = columns[status];
-      const cards = tasks.map((t) => {
-        const extras = [t.branch && `Branch: ${t.branch}`, t.notes && `Notes: ${t.notes}`, t.delivery && `Delivery: ${t.delivery}`]
-          .filter(Boolean).join("\n");
-        const badge = t.status === "Other" && t.statusText ? t.statusText : t.status;
-        return `<div class="board-card ${statusClass(t.status)}"${extras ? ` title="${esc(extras)}"` : ""}>
-          <div class="bc-top">${t.id ? `<span class="bc-id">${esc(t.id)}</span>` : ""}<span class="bc-badge">${esc(badge)}</span></div>
-          <div class="bc-title">${esc(t.title || "(untitled)")}</div>
-          ${t.owner ? `<div class="bc-owner">${esc(t.owner)}</div>` : ""}
-        </div>`;
-      }).join("");
-      return `<div class="board-col ${statusClass(status)} ${tasks.length ? "" : "empty"}">
-        <div class="board-col-head">${esc(status)}<span class="board-count">${tasks.length}</span></div>
-        <div class="board-col-body">${cards}</div>
-      </div>`;
-    }).join("");
-  }
-  // Which team's board is shown. Independent of the active chat channel, so the
-  // switcher can browse another team's board without leaving the current chat.
-  let boardProjectId = null;
-  function openBoard() {
-    if (!state.project || state.project.hr) return;
-    boardProjectId = state.project.id;
-    // Available teams, same set as the sidebar, excluding HR and folders that are missing.
-    const teams = state.projects.filter((p) => !state.teams[p.id]?.missing);
-    el.boardSwitcher.innerHTML = teams.map((p) =>
-      `<option value="${esc(p.id)}"${p.id === boardProjectId ? " selected" : ""}>${esc(p.name)}</option>`).join("");
-    if (!el.boardDialog.open) el.boardDialog.showModal();
-    loadBoard();
-  }
-  async function loadBoard() {
-    const project = state.projects.find((p) => p.id === boardProjectId);
-    if (!project) return;
-    el.boardTitle.textContent = "Task board";
-    el.boardBody.innerHTML = `<div class="board-empty">Loading…</div>`;
-    try {
-      const data = await api(`/projects/${encodeURIComponent(boardProjectId)}/board`);
-      renderBoard(data);
-    } catch (err) {
-      el.boardBody.innerHTML = `<div class="board-empty">Couldn't load the board: ${esc(err.message)}</div>`;
+    main.queue.forEach((t) => line.push(`<article class="work"><div class="work-top"><span>Follow-up</span><span>Up next</span></div><ul class="steps" style="margin:4px 0 0">${step(titleOf(t), "")}</ul></article>`));
+
+    const beside = [];
+    const add = (name, title, note) => beside.push(`<div class="beside">${avatar(name, "small")}<span>${esc(title)}<small>${esc(note)}</small></span></div>`);
+    const noteOf = (p) => progressInfo(p)?.text || "Working";
+    for (const w of state.work) {
+      if (w !== main && w.current) add(nameOf(w.channel), titleOf(w.current.text), `${nameOf(w.channel)}, ${noteOf(live(w, w.current))}`);
+      for (const r of w.parallel) add(nameOf(w.channel), titleOf(r.text), `${nameOf(w.channel)}, ${noteOf(r.progress)}`);
     }
+    for (const c of state.channels) {
+      const k = key(project.id, c.id);
+      if (state.busy[k]) add(c.name, `${c.name} is on a task`, noteOf(state.busyProgress[k]));
+      for (const j of state.jobs[k] || []) add(c.name, j.title, `Background job, ${since(j.startedAt)}`);
+    }
+    const onBoard = state.teamTasks.filter((t) => t.status in DONE_STEPS);
+    const order = ["Ready for Ninj", "In QA", "In Dev", "Blocked", "Refining", "Ready"];
+    onBoard.sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
+
+    const closed = store.get("ac.tasksClosed") === "1" || (store.get("ac.tasksClosed") === null && innerWidth <= 1180);
+    const count = (main.current ? 1 : 0) + main.queue.length + beside.length + onBoard.length;
+    const hadFocus = box.contains(document.activeElement) && document.activeElement.matches("[data-tasks]");
+    box.classList.toggle("closed", closed);
+    const top = box.scrollTop;
+    box.innerHTML = closed
+      ? `<button type="button" class="tasks-open" data-tasks="open" aria-expanded="false" title="Show team tasks"><span class="icon-btn"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M12.5 4l-4 4 4 4M7.5 4l-4 4 4 4"/></svg></span><b>${count}</b><span>Show team tasks</span></button>`
+      : `<div class="tasks-head"><h2>What the team is doing</h2><button type="button" class="icon-btn bare" data-tasks="close" aria-expanded="true" aria-label="Hide team tasks" title="Hide team tasks"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M3.5 4 7.5 8l-4 4M8.5 4l4 4-4 4"/></svg></button></div>`
+        + (line.length ? `<section><h3>One after another</h3>${line.join("")}</section>` : "")
+        + (beside.length ? `<section><h3>At the same time</h3><div class="work">${beside.join("")}</div></section>` : "")
+        + (onBoard.length ? `<section><h3>In progress on the board</h3>${onBoard.slice(0, 8).map(boardTask).join("")}${onBoard.length > 8 ? `<p class="muted">And ${onBoard.length - 8} more on the board</p>` : ""}</section>` : "")
+        + (count || line.length ? "" : `<p class="muted">Nothing running. Send a task in the team channel and it shows up here, with its follow-ups below it.</p>`);
+    box.scrollTop = top;
+    if (hadFocus) box.querySelector("[data-tasks]").focus();
   }
-  el.boardBtn.addEventListener("click", openBoard);
-  el.boardRefresh.addEventListener("click", loadBoard);
-  el.boardClose.addEventListener("click", () => el.boardDialog.close());
-  el.boardSwitcher.addEventListener("change", () => { boardProjectId = el.boardSwitcher.value; loadBoard(); });
+  el.tasks.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-tasks]");
+    if (b) { store.set("ac.tasksClosed", b.dataset.tasks === "close" ? "1" : "0"); renderTasks(); }
+  });
+  el.tasks.addEventListener("toggle", (e) => {
+    const id = e.target.dataset?.task;
+    if (id) { state.openTasks ??= new Set(); e.target.open ? state.openTasks.add(id) : state.openTasks.delete(id); }
+  }, true);
 
   // ---------- attachments ----------
   const FILE_ICON = { pdf: "📄", word: "📝", excel: "📊", image: "🖼️", video: "🎬", audio: "🎧", text: "📃", other: "📎" };
@@ -850,6 +891,11 @@
     startListening();
   });
 
-  connect();
-  loadProjects().catch((err) => alertInline(err.message));
+  // Shared with boards.js.
+  window.AC = { $, api, esc, md, store, state, avatar, closeOptions, showView, selectChannel, mainChannel, renderChannels, loadTeamTasks, openBoard() {} };
+  window.addEventListener("DOMContentLoaded", () => {
+    showView(store.get("ac.view") === "boards" ? "boards" : "chats");
+    connect();
+    loadProjects().catch((err) => alertInline(err.message));
+  });
 })();

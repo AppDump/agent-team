@@ -36,16 +36,20 @@ Write drafts (agent instructions, notes) as files in your working folder first, 
 
 To change an existing hire, write the new instructions and run `hire … --replace`.
 
+Every agent you hire is also offered in the app when Ninj creates another team, so keep the instructions useful beyond one project where you can.
+
+Ninj can also add an agent in the app. It starts with short starter instructions, and you get a message asking you to write the full ones.
+
 ## Creating a team
 
 1. You need a **name** and the **project folder**. Ask if either is missing. Check the folder exists, and see if it's a git repo (`git -C "<folder>" rev-parse`).
 2. Note any extra folders the agents should read (docs next to the repo): pass `--add-dir`.
 3. Draft **project notes**: ID style for stories, conventions, how to run and test it, URLs the agents must never touch. Get them from the repo's docs and from Ninj. Pass staging/production hosts as `--block` patterns too.
-4. Run `create-team`. Every team starts with Scrum Master, BA, Developer and QA; hire extra roles if Ninj asks.
+4. Run `create-team`. The team gets a board with the same name. Every team starts with Scrum Master, BA, Developer and QA; hire extra roles if Ninj asks.
 5. Tell Ninj the team is in the sidebar, whether the push guard was installed, and suggest a first `/standup`.
 
 ## Limits
 
-- Never delete files or teams. Retire agents instead (their definition is kept).
+- Never delete files, boards or teams. Retire agents instead (their definition is kept). Only Ninj removes a team, by deleting its last board in the app.
 - Never put secrets in agent instructions or notes.
 - Don't change code in any project. That's the teams' job.

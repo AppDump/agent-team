@@ -9,7 +9,9 @@ import { Runner } from "./lib/runner.js";
 import { Attachments, publicView } from "./lib/attachments.js";
 import { Jobs } from "./lib/jobs.js";
 import { checkAction } from "./lib/guard-rules.js";
-import { loadConfig, saveConfig, listChannels, listCommands, LEAD_CHANNEL, HR_ID, hrProject, crewDir, notesFile, validAgentName, BUILTIN_ROLES, parseMentions, parseBoard, boardFile } from "./lib/projects.js";
+import { loadConfig, saveConfig, listChannels, listCommands, LEAD_CHANNEL, HR_ID, hrProject, crewDir, notesFile, validAgentName, BUILTIN_ROLES, parseMentions, boardFile, boardsOf, isArchived, teamDir, agentCatalogue, setTeamAgents, slugifyName, saveToLibrary, deleteTeamData, teamDataExists, workspaceDir } from "./lib/projects.js";
+import { Boards } from "./lib/boards.js";
+import { pickFolder } from "./lib/pick-folder.js";
 import { execFileSync } from "node:child_process";
 import { safeName } from "./lib/store.js";
 
@@ -57,6 +59,35 @@ function broadcast(event, data) {
 runner.on("message", (d) => broadcast("message", d));
 runner.on("status", (d) => broadcast("status", d));
 runner.on("busy", (d) => broadcast("busy", d));
+
+// ---------- live boards ----------
+// The agents edit board files directly, so the last board edit we saw a run make tells us who moved a card.
+const lastEdit = new Map();
+runner.on("message", ({ projectId, message: m }) => {
+  if (m.role !== "activity" || !["Edit", "MultiEdit", "Write"].includes(m.tool)) return;
+  const hit = m.text.match(/(?:boards\/([\w.-]+)|team\/board)\.md$/);
+  if (hit) lastEdit.set(`${projectId}::${hit[1] || "main"}`, { agent: m.agent, at: Date.now() });
+});
+const boards = new Boards({
+  getProjects: () => cfg.projects,
+  whoEdited: (project, id) => {
+    const e = lastEdit.get(`${project.id}::${id}`);
+    if (!e || Date.now() - e.at > 60_000) return "An agent";
+    return listChannels(project).find((c) => c.id === e.agent)?.name || e.agent;
+  },
+});
+boards.on("change", ({ project, board, by, moves }) => {
+  broadcast("board", { projectId: project.id, board });
+  for (const m of moves.slice(0, 6)) {
+    const message = store.appendMessage(project.id, LEAD_CHANNEL, { role: "move", by, board, taskId: m.id, title: m.title, status: m.status, added: m.added });
+    broadcast("message", { projectId: project.id, channel: LEAD_CHANNEL, message });
+  }
+});
+const boardView = (p, b) => ({
+  projectId: p.id, team: p.name, id: b.id, name: b.name, path: b.path || p.path, archived: Boolean(b.archived),
+  last: boardsOf(p).length === 1, open: boards.view(p, b.id).tasks.filter((t) => t.status !== "Done").length,
+});
+
 setInterval(() => { for (const res of clients) res.write(": ping\n\n"); }, 25000).unref();
 
 // ---------- one-time approvals (in memory; they expire after 30 minutes) ----------
@@ -66,7 +97,7 @@ function approvalKey(projectId, channel, tool, action) {
 }
 
 // ---------- helpers ----------
-const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon" };
+const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".woff2": "font/woff2" };
 
 function send(res, code, body) {
   res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
@@ -92,8 +123,56 @@ function findProject(idOrName) {
 function projectView(p) {
   return {
     id: p.id, name: p.name || path.basename(p.path), path: p.path, exists: fs.existsSync(p.path),
+    archived: isArchived(p), noFolder: Boolean(p.noFolder),
     permissionMode: p.permissionMode || cfg.permissionMode,
   };
+}
+
+const isDir = (d) => fs.existsSync(d) && fs.statSync(d).isDirectory();
+const httpError = (code, message) => Object.assign(new Error(message), { code });
+
+// Push guard for git repos (local .git/hooks only, never committed).
+function installGuard(dir) {
+  if (!fs.existsSync(path.join(dir, ".git"))) return "not a git repo, so no push guard";
+  try { execFileSync(process.execPath, [path.join(appRoot, "bin", "install-git-guard.mjs"), dir], { encoding: "utf8" }); return "push guard installed"; }
+  catch (e) { return `push guard not installed: ${String(e.stderr || e.message).trim()}`; }
+}
+
+function checkTeamFolder(dir, self) {
+  if (!isDir(dir)) throw httpError(400, `Folder not found: ${dir}`);
+  if (cfg.projects.some((p) => p !== self && path.resolve(p.path) === path.resolve(dir))) throw httpError(409, "A team already works in that folder.");
+}
+
+// Without a folder yet, the team works in an empty one of its own under data/.
+function createTeam({ name, dir, id, ...extra }) {
+  if (!name) throw httpError(400, "A team name is required.");
+  if (cfg.projects.some((p) => p.name.toLowerCase() === name.toLowerCase())) throw httpError(409, "A team with that name already exists.");
+  if (dir) checkTeamFolder(dir);
+  id = safeName(id || name);
+  while (id === HR_ID || cfg.projects.some((p) => p.id === id) || teamDataExists(id)) id += "-2";
+  const project = { id, name, path: dir || workspaceDir(id), ...(dir ? {} : { noFolder: true }), ...extra };
+  if (!dir) fs.mkdirSync(project.path, { recursive: true });
+  cfg.projects.push(project);
+  teamDir(project);
+  saveConfig(configFile, cfg);
+  return { project, guard: installGuard(project.path) };
+}
+
+function teamBusy(project) {
+  return listChannels(project).some((c) => {
+    const st = runner.status(project.id, c.id);
+    return st.running || st.queued || jobs.list(project.id, c.id).length;
+  });
+}
+
+// New agents start with a short prompt so they work straight away; HR then writes the full one.
+function askHrToFinish(project, starters) {
+  for (const a of starters) {
+    const text = `Write the full instructions for the new agent \`${a.id}\` on team ${project.name} (team id: \`${project.id}\`).\n\nWhat it does: ${a.description}\n\nIt already has a short starter prompt, so update it with \`hire --team ${project.id} --name ${a.id} --replace\`. Keep the instructions useful for other teams too, because Ninj can pick this agent for any team.`;
+    const message = store.appendMessage(HR_ID, HR_ID, { role: "user", text, auto: true, label: "New agent" });
+    broadcast("message", { projectId: HR_ID, channel: HR_ID, message });
+    runner.enqueue(hrProject(), HR_ID, text);
+  }
 }
 
 // @-mention fan-out (AC-004): route a team-channel message to each mentioned member's
@@ -183,6 +262,119 @@ async function api(req, res, url) {
     return send(res, 201, { ok: true });
   }
 
+  if (req.method === "POST" && parts[0] === "pick-folder") {
+    const body = await readBody(req);
+    return send(res, 200, { path: await pickFolder(String(body.start || "")) });
+  }
+
+  // ---------- agents you can pick for a team ----------
+  if (parts[0] === "agents" && parts.length === 1) {
+    if (req.method === "GET") return send(res, 200, agentCatalogue(cfg.projects).map(({ file, ...a }) => a));
+    if (req.method === "POST") {
+      const body = await readBody(req);
+      const role = String(body.role || "").replace(/\s+/g, " ").trim(), does = String(body.does || "").replace(/\s+/g, " ").trim();
+      const id = slugifyName(role);
+      if (!validAgentName(id)) return send(res, 400, { error: "Use a role name of 2 to 31 letters, such as Security Reviewer, that isn't one of the standard roles." });
+      if (does.length < 10) return send(res, 400, { error: "Say what this agent does in a short sentence." });
+      if (agentCatalogue(cfg.projects).some((a) => a.id === id)) return send(res, 409, { error: `${role} already exists. Pick it from the list.` });
+      saveToLibrary(id, `---\nname: ${id}\ndescription: ${does}\nmodel: inherit\nstarter: true\n---\n\nYou are the ${role} on Ninj's agent team.\n\nYour job: ${does}\n\nRead the story or request you're given, do only the work that fits your role, and reply with a short summary that leads with the outcome. Never push to main, and never touch .env files, staging or production.\n`);
+      const { file, ...agent } = agentCatalogue(cfg.projects).find((a) => a.id === id);
+      return send(res, 201, agent);
+    }
+  }
+
+  // ---------- teams, from the app ----------
+  if (parts[0] === "teams" && req.method === "POST") {
+    const body = await readBody(req);
+    const ids = (Array.isArray(body.agents) ? body.agents : []).map(String);
+    if (parts.length === 1) {
+      const { project } = createTeam({ name: String(body.name || "").trim().slice(0, 60), dir: String(body.path || "").trim() });
+      askHrToFinish(project, setTeamAgents(project, ids, cfg.projects));
+      saveConfig(configFile, cfg);
+      broadcast("teams", {});
+      return send(res, 201, { id: project.id });
+    }
+    const project = cfg.projects.find((p) => p.id === parts[1]);
+    if (!project) return send(res, 404, { error: "Unknown team." });
+    if (parts[2] === "agents") {
+      if (teamBusy(project)) return send(res, 409, { error: "The team is working. Change its agents when it's done, or stop it first." });
+      askHrToFinish(project, setTeamAgents(project, ids, cfg.projects));
+    } else if (parts[2] === "rename") {
+      const name = String(body.name || "").trim().slice(0, 60);
+      if (!name) return send(res, 400, { error: "A team name is required." });
+      if (cfg.projects.some((p) => p !== project && p.name.toLowerCase() === name.toLowerCase())) return send(res, 409, { error: "A team with that name already exists." });
+      for (const b of project.boards || []) if (b.name === project.name) b.name = name;
+      project.name = name;
+    } else if (parts[2] === "folder") {
+      const dir = String(body.path || "").trim();
+      checkTeamFolder(dir, project);
+      if (teamBusy(project)) return send(res, 409, { error: "The team is working. Change its folder when it's done, or stop it first." });
+      project.path = dir;
+      delete project.noFolder;
+      installGuard(dir);
+    } else return send(res, 404, { error: "Not found." });
+    saveConfig(configFile, cfg);
+    broadcast("teams", {});
+    return send(res, 200, { ok: true });
+  }
+
+  // ---------- boards ----------
+  if (parts[0] === "boards") {
+    if (parts.length === 1 && req.method === "GET") return send(res, 200, cfg.projects.flatMap((p) => boardsOf(p).map((b) => boardView(p, b))));
+    const body = req.method === "POST" ? await readBody(req) : {};
+    if (parts.length === 1) {
+      const project = cfg.projects.find((p) => p.id === body.team);
+      const name = String(body.name || "").trim().slice(0, 60), dir = String(body.path || "").trim();
+      if (!project) return send(res, 400, { error: "Pick a team for this board." });
+      if (!name) return send(res, 400, { error: "Give the project a name." });
+      if (dir && !isDir(dir)) return send(res, 400, { error: `Folder not found: ${dir}` });
+      const list = boardsOf(project);
+      if (list.some((b) => b.name.toLowerCase() === name.toLowerCase())) return send(res, 409, { error: "This team already has a board with that name." });
+      let id = safeName(name);
+      while (id === "main" || list.some((b) => b.id === id) || fs.existsSync(boardFile(project, id))) id += "-2";
+      project.boards = [...list, { id, name, ...(dir && path.resolve(dir) !== path.resolve(project.path) ? { path: dir } : {}) }];
+      teamDir(project);
+      if (dir) installGuard(dir);
+      saveConfig(configFile, cfg);
+      broadcast("teams", {});
+      return send(res, 201, { projectId: project.id, id });
+    }
+    const project = cfg.projects.find((p) => p.id === parts[1]);
+    const board = project && boardsOf(project).find((b) => b.id === parts[2]);
+    if (!board) return send(res, 404, { error: "That board doesn't exist." });
+    if (req.method === "GET") return send(res, 200, { ...boardView(project, board), ...boards.view(project, board.id) });
+
+    const action = parts[3];
+    const closing = action === "archive" || action === "delete";
+    if (closing || action === "restore") {
+      project.boards = boardsOf(project);
+      const target = project.boards.find((b) => b.id === board.id);
+      const endsTeam = closing && project.boards.every((b) => b === target || (action === "archive" && b.archived));
+      if (endsTeam && teamBusy(project)) return send(res, 409, { error: "The team is still working. Stop it first." });
+      if (action === "delete") {
+        if (String(body.confirm || "").trim() !== target.name) return send(res, 400, { error: `Type ${target.name} to confirm.` });
+        if (endsTeam) {
+          deleteTeamData(project);
+          cfg.projects = cfg.projects.filter((p) => p !== project);
+        } else {
+          boards.remove(project, target.id);
+          project.boards = project.boards.filter((b) => b !== target);
+        }
+      } else if (action === "archive") target.archived = true;
+      else delete target.archived;
+      saveConfig(configFile, cfg);
+      broadcast("teams", {});
+      return send(res, 200, { ok: true, teamDeleted: action === "delete" && endsTeam });
+    }
+    if (board.archived) return send(res, 409, { error: "This board is archived. Restore it first." });
+    if (action === "tasks") return send(res, 201, { id: boards.add(project, board.id, body.title, String(body.sprint || "")) });
+    if (action === "move") boards.move(project, board.id, body, String(body.status));
+    else if (action === "sprints") boards.addSprint(project, board.id, body);
+    else if (action === "plan") boards.plan(project, board.id, String(body.key || ""), String(body.sprint || ""));
+    else return send(res, 404, { error: "Not found." });
+    return send(res, 200, { ok: true });
+  }
+
   // ---------- HR: hire agents, create teams ----------
   if (parts[0] === "hr") {
     if (req.method === "GET" && parts[1] === "roster") {
@@ -197,28 +389,16 @@ async function api(req, res, url) {
     if (parts[1] === "teams") {
       const name = String(body.name || "").trim();
       const dir = String(body.path || "").trim();
-      if (!name) return send(res, 400, { error: "A team name is required." });
-      if (!dir || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return send(res, 400, { error: `Folder not found: ${dir}` });
-      if (cfg.projects.some((p) => path.resolve(p.path) === path.resolve(dir))) return send(res, 409, { error: "A team already works in that folder." });
-      let id = safeName(body.id || name);
-      if (id === HR_ID) id = `${id}-team`;
-      while (cfg.projects.some((p) => p.id === id)) id += "-2";
       const addDirs = (Array.isArray(body.addDirs) ? body.addDirs : []).map(String).filter((d) => fs.existsSync(d));
-      const project = { id, name, path: dir, ...(addDirs.length ? { addDirs } : {}) };
       const extra = (Array.isArray(body.blocked) ? body.blocked : []).map(String).filter((r) => { try { new RegExp(r); return true; } catch { return false; } });
-      if (extra.length) project.guard = { extraBlocked: extra };
-      if (body.noDefaultRoles) project.hiddenRoles = [...BUILTIN_ROLES];
-      cfg.projects.push(project);
-      saveConfig(configFile, cfg);
+      if (!dir) return send(res, 400, { error: "A project folder is required." });
+      const { project, guard } = createTeam({
+        name, dir, id: body.id, ...(addDirs.length ? { addDirs } : {}),
+        ...(extra.length ? { guard: { extraBlocked: extra } } : {}), ...(body.noDefaultRoles ? { hiddenRoles: [...BUILTIN_ROLES] } : {}),
+      });
       if (body.notes) { fs.mkdirSync(path.dirname(notesFile(project)), { recursive: true }); fs.writeFileSync(notesFile(project), String(body.notes), "utf8"); }
-      // Push guard for git repos (local .git/hooks only, never committed).
-      let guard = "not a git repo, so no push guard";
-      if (fs.existsSync(path.join(dir, ".git"))) {
-        try { execFileSync(process.execPath, [path.join(appRoot, "bin", "install-git-guard.mjs"), dir], { encoding: "utf8" }); guard = "push guard installed"; }
-        catch (e) { guard = `push guard not installed: ${String(e.stderr || e.message).trim()}`; }
-      }
       broadcast("teams", {});
-      return send(res, 201, { id, name, path: dir, guard });
+      return send(res, 201, { id: project.id, name, path: dir, guard });
     }
 
     if (parts[1] === "agents") {
@@ -247,6 +427,7 @@ async function api(req, res, url) {
       if (exists && !body.replace) return send(res, 409, { error: `${name} already exists on ${project.name}. Pass replace to update it.` });
       const md = `---\nname: ${name}\ndescription: ${description.replace(/\n/g, " ")}\nmodel: ${model}\n---\n\n${prompt}\n`;
       fs.writeFileSync(file, md, "utf8");
+      saveToLibrary(name, md);
       broadcast("teams", {});
       return send(res, exists ? 200 : 201, { team: project.id, name, subagent_type: `crew:${name}`, updated: exists });
     }
@@ -340,12 +521,8 @@ async function api(req, res, url) {
       return send(res, 200, { channels, commands: listCommands(project) });
     }
 
-    // AC-005: read-only task board for this team (data/<team>/team/board.md). Missing file
-    // or a team without a board (e.g. HR) returns an empty board, never a 500.
-    if (parts[2] === "board" && parts.length === 3 && req.method === "GET") {
-      let md = "";
-      try { md = fs.readFileSync(boardFile(project), "utf8"); } catch {}
-      return send(res, 200, parseBoard(md));
+    if (parts[2] === "work" && req.method === "GET") {
+      return send(res, 200, listChannels(project).map((c) => ({ channel: c.id, ...runner.work(project.id, c.id) })));
     }
 
     if (parts[2] === "attachments" && parts[3] && req.method === "GET") {
@@ -363,6 +540,7 @@ async function api(req, res, url) {
       const channel = parts[3];
       const known = fs.existsSync(project.path) && listChannels(project).some((c) => c.id === channel);
       if (!known) return send(res, 404, { error: "Unknown channel." });
+      if (req.method === "POST" && !project.hr && isArchived(project)) return send(res, 409, { error: "This team is archived. Restore its board first." });
       const action = parts[4];
 
       if (action === "messages" && req.method === "GET") {
@@ -437,7 +615,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET") return serveStatic(req, res, url);
     res.writeHead(405); res.end();
   } catch (err) {
-    send(res, 500, { error: err.message });
+    send(res, Number.isInteger(err.code) ? err.code : 500, { error: err.message });
   }
 });
 

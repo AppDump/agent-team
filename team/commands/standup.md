@@ -19,7 +19,7 @@ Subagents can't launch other subagents, so **you** are the only one who hands wo
 
 **The team folder** (its absolute path is in your system prompt under "Team folder") holds everything the team knows. It is outside the repo, so nothing here is committed:
 
-- `board.md`: the sprint board, the single source of truth for status
+- `board.md`: the sprint board, the single source of truth for status. If the team has more boards, one per project, your system prompt lists them under "Boards": run them all, keep each task on its own project's board, and give agents that board's project folder
 - `stories/<ID>.md`: story files written by the BA
 - `reports/<ID>-qa.md`: QA reports
 - `standups/YYYY-MM-DD.md`: one log per day
