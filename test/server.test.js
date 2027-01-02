@@ -52,6 +52,13 @@ test("only this computer and a listed private address can use the app", async ()
   }
 });
 
+test("the notification service worker is served from the root, as JavaScript", async () => {
+  const r = await fetch(`http://127.0.0.1:${port}/sw.js`);
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get("content-type"), /javascript/);
+  assert.match(await r.text(), /notificationclick/);
+});
+
 test("an existing team already has a board; a team without a folder gets one later", async () => {
   assert.deepEqual((await get("/boards")).map((b) => [b.projectId, b.id, b.name, b.last]), [["alpha", "main", "Alpha", true]]);
   const { id } = await post("/teams", { name: "Beta", path: "", agents: ["developer"] });
