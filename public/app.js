@@ -441,9 +441,19 @@
     const ch = state.teams[projectId]?.channels.find((c) => c.id === channel);
     const who = m.role === "notice" ? m.title : (ch?.kind === "lead" ? `# ${project?.name || ""}` : ch?.name || channel);
     const text = String(m.text || "").replace(/[`*#>_]/g, "").slice(0, 160);
-    const n = new Notification(`${who}${project ? ` · ${project.name}` : ""}`, { body: text, tag: m.id });
-    n.onclick = () => { window.focus(); showView("chats"); selectChannel(projectId, channel); n.close(); };
+    const title = `${who}${project ? ` · ${project.name}` : ""}`;
+    const opts = { body: text, tag: m.id, icon: "icon.png", data: { projectId, channel } };
+    // Phones only show notifications through the service worker, and only it gets the tap.
+    const fallback = () => {
+      const n = new Notification(title, opts);
+      n.onclick = () => { window.focus(); openChat(projectId, channel); n.close(); };
+    };
+    (swReady || Promise.resolve(null)).then((reg) => reg ? reg.showNotification(title, opts) : fallback()).catch(() => {});
   }
+  function openChat(projectId, channel) { showView("chats"); selectChannel(projectId, channel); }
+  const swReady = "serviceWorker" in navigator && window.isSecureContext
+    ? navigator.serviceWorker.register("sw.js").then(() => navigator.serviceWorker.ready).catch(() => null) : null;
+  navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.open) openChat(e.data.open.projectId, e.data.open.channel); });
 
   // ---------- actions ----------
   async function sendMessage(text) {
@@ -917,6 +927,8 @@
   // Shared with boards.js.
   window.AC = { $, api, esc, md, store, state, avatar, closeOptions, showView, selectChannel, mainChannel, renderChannels, renderTasks, loadTeamTasks, openBoard() {} };
   window.addEventListener("DOMContentLoaded", () => {
+    const open = new URLSearchParams(location.search).get("open");   // a notification tapped while the app was closed
+    if (open) { store.set("ac.sel", open); store.set("ac.view", "chats"); history.replaceState(null, "", "/"); }
     showView(store.get("ac.view") === "boards" ? "boards" : "chats");
     connect();
     loadProjects().catch((err) => alertInline(err.message));
