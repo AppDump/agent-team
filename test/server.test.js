@@ -2,6 +2,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -29,7 +30,7 @@ const memberIds = async (id) => (await get(`/projects/${id}/channels`)).channels
 before(async () => {
   for (const f of ["server.js", "package.json", "lib", "bin", "prompts", "team", "public", "githooks"]) fs.cpSync(path.join(root, f), path.join(dir, f), { recursive: true });
   fs.mkdirSync(repo);
-  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ port, claudeCommand: process.execPath, extraArgs: [], projects: [{ name: "Alpha", path: repo }] }));
+  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ port, claudeCommand: process.execPath, extraArgs: [], allowedHosts: ["laptop.example.ts.net"], projects: [{ name: "Alpha", path: repo }] }));
   server = spawn(process.execPath, ["server.js"], { cwd: dir, stdio: "pipe" });
   await until(() => fetch(`http://127.0.0.1:${port}/`).then(() => true, () => false));
 });
@@ -38,6 +39,17 @@ after(async () => {
   server.kill();
   await closed;   // Windows can't delete a running program's folder
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+});
+
+test("only this computer and a listed private address can use the app", async () => {
+  const ask = (host, origin, method = "GET") => new Promise((resolve, reject) => {
+    http.request({ host: "127.0.0.1", port, path: method === "GET" ? "/api/boards" : "/api/nothing", method, headers: { host, ...(origin ? { origin } : {}), "X-Agent-Chat": "1" } }, (r) => { r.resume(); resolve(r.statusCode); }).on("error", reject).end();
+  });
+  assert.equal(await ask("laptop.example.ts.net", "https://laptop.example.ts.net"), 200);
+  assert.equal(await ask("laptop.example.ts.net", "https://laptop.example.ts.net", "POST"), 404);   // let in; there's just no such route
+  for (const [host, origin] of [["other.example.ts.net"], ["evil.com"], ["laptop.example.ts.net", "https://evil.com"], ["laptop.example.ts.net", "http://127.0.0.1:1"], [`127.0.0.1:${port}`, "https://laptop.example.ts.net"]]) {
+    assert.equal(await ask(host, origin), 403, `${host} from ${origin}`);
+  }
 });
 
 test("an existing team already has a board; a team without a folder gets one later", async () => {

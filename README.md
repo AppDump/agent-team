@@ -140,9 +140,19 @@ node "$AGENT_CHAT_NOTIFY" --kind attention --title "JV-031 needs you" --text "In
 
 Inside a run, `AGENT_CHAT_NOTIFY`, `AGENT_CHAT_PROJECT` and `AGENT_CHAT_CHANNEL` are set for you. From anywhere else, use `node /path/to/agent-chat/bin/notify.mjs --project <project-id> ...`. Kinds: `info`, `good`, `attention`.
 
+## On your phone
+
+Agent Chat has no login, and its agents run commands on your computer, so **never put it on a public address** (no port forwarding, no Tailscale Funnel). Use a private [Tailscale](https://tailscale.com) link, which only devices signed in to your own account can open:
+
+1. Install Tailscale on the computer and the phone, and sign in to the same account on both. Turn on two-step verification for it.
+2. On the computer, run `tailscale serve --bg 4317`. It prints an address like `https://my-laptop.tail1234.ts.net`.
+3. Add that name to `config.json`, `"allowedHosts": ["my-laptop.tail1234.ts.net"]`, and restart Agent Chat.
+
+Open the address on the phone and add it to the home screen. The computer has to be on and awake. `tailscale serve reset` turns it off again.
+
 ## Security
 
-- Listens on `127.0.0.1` only.
+- Listens on `127.0.0.1` only. The one way in from another device is a private address you add yourself (see *On your phone*).
 - Every write request needs the `X-Agent-Chat: 1` header, and foreign `Origin`/`Host` headers are rejected, so other websites in your browser can't drive your agents.
 - Agent output is rendered as Markdown with raw HTML shown as text.
 - Chat history lives in `data/` (git-ignored). `config.json` is git-ignored too, since it holds your local paths.

@@ -356,5 +356,28 @@ dialog h2 { font-size: 22px; } dialog h3 { font-size: 16px; font-weight: 600; }
   .hint { visibility: hidden; }
   dialog form { padding: 22px 20px; }
 }
-@media (max-width: 560px) { .tasks.closed { display: none; } .hint { display: none; } .composer-row .primary { margin-left: auto; } .composer-row .quiet { padding: 0 8px; } }
+.remote [data-browse] { display: none; }
+@media (max-width: 560px) {
+  /* Phone: the left menu becomes a bar at the bottom, within reach of a thumb. */
+  .app { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .main, #board-view { grid-area: 1 / 1; }
+  .rail { grid-area: 2 / 1; flex-direction: row; justify-content: space-around; padding: 4px 8px calc(4px + env(safe-area-inset-bottom)); z-index: 11; }
+  .rail .brand-mark { display: none; }
+  .rail button { width: 84px; height: 50px; }
+  .rail-dot { right: 26px; }
+  .rail .rail-foot { margin: 0; }
+  .sidebar { inset: 0 auto calc(58px + env(safe-area-inset-bottom)) 0; width: min(320px, 88vw); }
+  .tasks.closed, .hint { display: none; }
+  .tasks:not(.closed) { width: 100%; z-index: 12; padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
+  .topbar { gap: 8px; padding: 10px 12px; }
+  .topbar-text { flex-basis: 120px; }
+  .topbar .btn { padding: 0 12px; }
+  .foot { padding: 6px 12px 10px; }
+  .chips { flex-wrap: nowrap; overflow-x: auto; } .chip { flex: none; }
+  .composer-row .primary { margin-left: auto; } .composer-row .quiet { padding: 0 8px; }
+  .sprints { padding: 10px 12px; } .sprint-row > label { display: none; } .sprint-row .combo { flex: 1 1 180px; min-width: 0; }
+  .board-body { scroll-snap-type: x proximity; } .col { width: 82vw; scroll-snap-align: center; }
+  input, select, textarea { font-size: 16px !important; }   /* smaller text makes iPhones zoom in */
+  dialog .row { flex-wrap: wrap; } .dialog-actions .btn { flex: 1; }
+}
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

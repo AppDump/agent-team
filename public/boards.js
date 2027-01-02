@@ -91,7 +91,7 @@
     $("board-team").textContent = `${current.team} team, ${agents} agent${agents === 1 ? "" : "s"}${current.archived ? ". Archived, so it can’t be changed." : ""}`;
     for (const b of $("view-toggle").children) b.setAttribute("aria-pressed", b.dataset.mode === mode);
     sprintBox.refresh();
-    $("sprint-note").textContent = sprint && sprint !== "none" ? datesOf(sprint) : current.archived || !current.sprints.length ? "" : mode === "cards" ? "Drag a card onto the sprint box to plan it." : "Choose a sprint for each task in the Sprint column.";
+    $("sprint-note").textContent = sprint && sprint !== "none" ? datesOf(sprint) : current.archived || !current.sprints.length ? "" : mode === "cards" ? matchMedia("(hover: none)").matches ? "Tap a card to change its status or sprint." : "Drag a card onto the sprint box to plan it." : "Choose a sprint for each task in the Sprint column.";
 
     const keep = [...body.querySelectorAll(".col-cards")].map((c) => c.scrollTop), left = body.scrollLeft, top = body.scrollTop;
     const focus = body.contains(document.activeElement) ? document.activeElement.dataset : null;
@@ -435,7 +435,9 @@
   const item = (act, title, note, cls = "") => `<button type="button" class="menu-item ${cls}" data-do="${act}">${title}<span>${note}</span></button>`;
   function menu() {
     const team = !state.project.hr;
-    panel.innerHTML = (team ? item("agents", "Change agents", "Add or remove agents on this team") + item("rename", "Rename team", "Changes the channel and its board")
+    const tasksHidden = team && getComputedStyle($("tasks")).display === "none";   // no room for the strip on a phone
+    panel.innerHTML = (tasksHidden ? item("tasks", "What the team is doing", "The running task, follow-ups and board tasks") : "")
+      + (team ? item("agents", "Change agents", "Add or remove agents on this team") + item("rename", "Rename team", "Changes the channel and its board")
       + item("folder", "Project folder", state.project.noFolder ? "Not chosen yet" : esc(state.project.path)) : "")
       + item("reset", "New conversation", "The agent forgets earlier messages in this chat")
       + (team ? `<hr>${item("close", "Decommission board", "Archive it, or delete it with the team", "danger")}` : "");
@@ -448,6 +450,7 @@
   let onSubmit = null;
   const acts = {
     menu,
+    tasks() { AC.closeOptions(); store.set("ac.tasksClosed", "0"); AC.renderTasks(); },
     async agents() {
       const all = await api("/agents"), ids = state.channels.map((c) => c.id);
       for (const c of state.channels) if (c.source === "project" && !all.some((a) => a.id === c.id)) all.push(c);
