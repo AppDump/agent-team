@@ -15,6 +15,7 @@
     projects: [], teams: {}, project: null,
     hr: { id: "hr", name: "HR", hr: true }, channels: [], commands: [], channel: null,
     messages: [], unread: {}, status: {}, busy: {}, busyProgress: {}, jobs: {}, openGroups: new Set(),
+    workDismissed: {},   // channel -> run startedAt the user cleared, so its working bar stays hidden
     pending: [],   // files attached to the next message
     boards: [], work: [], teamTasks: [], dmTeam: null, view: "chats",
   };
@@ -302,6 +303,8 @@
     const bg = state.jobs[key(state.project?.id, state.channel)] || [];
     const jobsHtml = () => bg.map((j) =>
       `<span class="w-job">⏳ <b>Background:</b> ${esc(j.title)} · ${since(j.startedAt)} <button type="button" class="link-btn" data-stopjob="${esc(j.id)}">Stop</button></span>`).join("");
+    // User cleared this run's activity: keep hidden until a new run starts (still show if a background job needs it).
+    if (st.running && st.startedAt && state.workDismissed[key(state.project?.id, state.channel)] === st.startedAt && !bg.length) { el.working.hidden = true; return; }
     if (!st.running && !bg.length) { el.working.hidden = true; return; }
     el.working.hidden = false;
     if (!st.running) {
@@ -336,7 +339,13 @@
   }
   el.working.addEventListener("click", (e) => {
     const b = e.target.closest("[data-stopjob]");
-    if (b) { b.disabled = true; api(`/jobs/${encodeURIComponent(b.dataset.stopjob)}/stop`, { method: "POST" }).catch((err) => alertInline(err.message)); }
+    if (b) { b.disabled = true; api(`/jobs/${encodeURIComponent(b.dataset.stopjob)}/stop`, { method: "POST" }).catch((err) => alertInline(err.message)); return; }
+    if (e.target.closest("#work-clear")) {
+      const st = state.status[key(state.project?.id, state.channel)] || {};
+      if (st.startedAt) state.workDismissed[key(state.project?.id, state.channel)] = st.startedAt;
+      el.working.hidden = true;
+      clearInterval(workingTimer);
+    }
   });
   // Keep "Background: … · 4m 12s" ticking in the sidebar.
   setInterval(() => { if (Object.values(state.jobs).some((l) => l?.length)) renderChannels(); }, 5000);
