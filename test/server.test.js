@@ -33,7 +33,12 @@ before(async () => {
   server = spawn(process.execPath, ["server.js"], { cwd: dir, stdio: "pipe" });
   await until(() => fetch(`http://127.0.0.1:${port}/`).then(() => true, () => false));
 });
-after(() => { server.kill(); fs.rmSync(dir, { recursive: true, force: true }); });
+after(async () => {
+  const closed = new Promise((r) => server.once("exit", r));
+  server.kill();
+  await closed;   // Windows can't delete a running program's folder
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+});
 
 test("an existing team already has a board; a team without a folder gets one later", async () => {
   assert.deepEqual((await get("/boards")).map((b) => [b.projectId, b.id, b.name, b.last]), [["alpha", "main", "Alpha", true]]);
